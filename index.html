@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1795800274';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796041026';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -6232,7 +6232,7 @@ let HISTORICO_COMPLETO = (()=>{ try{ return sessionStorage.getItem('hist_complet
 function capturarRascunhoPendentes(){
   const box = document.getElementById('lista-pendentes');
   if(!box) return;
-  const mapa = { 'data-nf-de':'nf', 'data-edit-posto':'posto', 'data-edit-quantidade':'quantidade', 'data-edit-precounit':'precoUnit', 'data-edit-precototal':'precoTotal', 'data-edit-kmhor':'kmHor', 'data-edit-data':'data', 'data-req-de':'reqDigitada' };
+  const mapa = { 'data-nf-de':'nf', 'data-edit-posto':'posto', 'data-edit-quantidade':'quantidade', 'data-edit-precounit':'precoUnit', 'data-edit-precototal':'precoTotal', 'data-edit-kmhor':'kmHor', 'data-edit-horimetro':'horimetro', 'data-edit-data':'data', 'data-req-de':'reqDigitada' };
   Object.keys(mapa).forEach(attr=>{
     box.querySelectorAll('['+attr+']').forEach(inp=>{
       const id = inp.getAttribute(attr);
@@ -6245,6 +6245,7 @@ function capturarRascunhoPendentes(){
     (PEND_RASCUNHO[id] = PEND_RASCUNHO[id] || {})._aberto = d.open;
   });
 }
+function _rqH(p){ const n = String(p && p.requisicao || '').trim(); return n ? (REQUISICOES_EMITIDAS||[]).find(x=>String(x.numero).trim() === n) : null; }
 function kmReqDoPendente(p){
   const rq = p.requisicao ? (REQUISICOES_EMITIDAS||[]).find(x=>normReqNum(x.numero) === normReqNum(p.requisicao)) : null;
   const v = rq && rq.kmEsperado ? Number(String(rq.kmEsperado).replace(',','.')) : NaN;
@@ -6278,6 +6279,10 @@ function pendEditHtml(p, np, rasc){
               <label style="font-size:11px;">Km/Hor</label>
               <input type="number" step="1" class="pendente-edit" data-edit-kmhor="${escapeHtml(p.id)}" value="${rasc.kmHor !== undefined ? rasc.kmHor : (np.kmHor!=null?np.kmHor:(p.kmHor!=null?p.kmHor:kmReqDoPendente(p)))}">
             </div>
+            ${(medidorModo(String(p.equipamento||(_rqH(p)&&_rqH(p).equipamento)||'').toUpperCase())==='ambos' || p.horimetro!=null) ? `<div class="field" style="margin:0;">
+              <label style="font-size:11px;">Horímetro (h)</label>
+              <input type="number" step="0.1" class="pendente-edit" data-edit-horimetro="${escapeHtml(p.id)}" value="${rasc.horimetro !== undefined ? rasc.horimetro : (p.horimetro!=null?p.horimetro:((_rqH(p)&&_rqH(p).horimetroEsperado)||''))}">
+            </div>` : ''}
           </div>
         </details>`;
 }
@@ -6317,7 +6322,7 @@ function cartaoVisualPendente(p, np, rasc){
   const linha = (rot, val, ruim)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:1px 0;border-bottom:1px dashed #d6deef;"><span style="color:#6b7a99;">${rot}</span><b style="${ruim?bad:'color:#0b2a6f;'}">${ruim?'⚠️ ':''}${val}</b></div>`;
   const corpoReq = rq ? (
       linha('Empresa', E(empReq||'—'), reqDiffEmp) + linha('Placa', E(fmtPlaca(String(reqPlaca))), reqDiffPlaca) + linha('Prefixo', E(reqEq||'—'), reqDiffEq) + linha('Combustível', E(String(rq.produto||'—')), reqDiffProd) +
-      linha('Km esperado', kmReq) + (rq.posto ? linha('Posto', E(String(rq.posto))) : '') +
+      linha('Km esperado', kmReq) + (rq.horimetroEsperado ? linha('Horímetro esperado', E(String(rq.horimetroEsperado)) + ' h') : '') + (rq.posto ? linha('Posto', E(String(rq.posto))) : '') +
       (textoItensReq(rq) ? `<div style="margin-top:4px;font-size:12px;color:#33415f;">${E(textoItensReq(rq))}</div>` : '') +
       (limparObs(rq.observacao) ? `<div style="margin-top:4px;font-size:12.5px;color:#7a4b00;background:#fff6d6;border-radius:6px;padding:4px 8px;">📝 ${E(limparObs(rq.observacao))}</div>` : '')
     ) : `<div style="color:#6b7a99;">Ainda não tem requisição — gere a requisição abaixo.</div>`;
@@ -6483,6 +6488,7 @@ function renderListaPendentes(){
         precoUnit: box.querySelector(`[data-edit-precounit="${CSS.escape(id)}"]`)?.value || '',
         precoTotal: box.querySelector(`[data-edit-precototal="${CSS.escape(id)}"]`)?.value || '',
         kmHor: box.querySelector(`[data-edit-kmhor="${CSS.escape(id)}"]`)?.value || '',
+        horimetro: box.querySelector(`[data-edit-horimetro="${CSS.escape(id)}"]`)?.value || '',
         data: box.querySelector(`[data-edit-data="${CSS.escape(id)}"]`)?.value || '',
       };
       gerarEConfirmarUI(id, reqManual, nf, edicoes);
@@ -6498,6 +6504,7 @@ function renderListaPendentes(){
         precoUnit: box.querySelector(`[data-edit-precounit="${CSS.escape(id)}"]`)?.value || '',
         precoTotal: box.querySelector(`[data-edit-precototal="${CSS.escape(id)}"]`)?.value || '',
         kmHor: box.querySelector(`[data-edit-kmhor="${CSS.escape(id)}"]`)?.value || '',
+        horimetro: box.querySelector(`[data-edit-horimetro="${CSS.escape(id)}"]`)?.value || '',
         data: box.querySelector(`[data-edit-data="${CSS.escape(id)}"]`)?.value || '',
       };
       confirmarPendenteUI(id, nfInput ? nfInput.value.trim() : '', edicoes);
@@ -6507,7 +6514,7 @@ function renderListaPendentes(){
     btn.addEventListener('click', async ()=>{
       const id = btn.dataset.salvarEdicao;
       const q = c=>box.querySelector(`[data-edit-${c}="${CSS.escape(id)}"]`)?.value || '';
-      const edicoes = { posto: q('posto').trim().toUpperCase(), quantidade: q('quantidade'), precoUnit: q('precounit'), precoTotal: q('precototal'), kmHor: q('kmhor'), data: q('data') };
+      const edicoes = { posto: q('posto').trim().toUpperCase(), quantidade: q('quantidade'), precoUnit: q('precounit'), precoTotal: q('precototal'), kmHor: q('kmhor'), horimetro: q('horimetro'), data: q('data') };
       btn.disabled = true; const t = btn.textContent; btn.textContent = 'Salvando…';
       try{
         const json = await postarAcao({ action:'salvarEdicaoPendente', id, edicoes });
@@ -7393,7 +7400,7 @@ async function confirmarPendenteUI(id, nf, edicoes){
 function _edicoesDoCard(id){
   const box = document.getElementById('lista-pendentes');
   const q = c=>box.querySelector(`[data-edit-${c}="${CSS.escape(id)}"]`)?.value || '';
-  return { posto: q('posto').trim().toUpperCase(), quantidade: q('quantidade'), precoUnit: q('precounit'), precoTotal: q('precototal'), kmHor: q('kmhor'), data: q('data') };
+  return { posto: q('posto').trim().toUpperCase(), quantidade: q('quantidade'), precoUnit: q('precounit'), precoTotal: q('precototal'), kmHor: q('kmhor'), horimetro: q('horimetro'), data: q('data') };
 }
 async function aprovarPendentesEmLote(){
   const box = document.getElementById('lista-pendentes');
@@ -12884,16 +12891,19 @@ if('serviceWorker' in navigator){
     const reqPorNum = new Map();
     (REQUISICOES_EMITIDAS||[]).forEach(r=>reqPorNum.set(String(r.numero).trim(), r));
     const usadasComRegistro = new Set();
+    let ALERTAS_LANC = new Map(); try{ ALERTAS_LANC = calcularAlertasLancamentos(); }catch(_e){}
     const out = [];
     const nova = (etapa, r, R, ehPend, tipoForcado)=>({
       id: r.id || (R && R.id) || '', tipo: tipoForcado || (ehPend ? 'pend' : 'lanc'), reqId: R ? R.id : '', reqStatus: R ? R.status : '',
       etapa, num: String(r.requisicao||'').trim(), data: String(r.data||'').slice(0,10),
       equip: fmtPlaca(r.equipamento || (R && (R.equipamento || R.placa)) || ''),
+      hor: Number(r.horimetro != null && r.horimetro !== '' ? r.horimetro : (R && !ehPend && !r.quantidade ? R.horimetroEsperado : '')) || 0,
       mot: nomePadrao(r.motorista || (R && (R.motoristaNome || R.motoristaEmail)) || ''),
       emp: empresaPadrao({equipamento: r.equipamento || (R && R.equipamento), empresa: r.empresa || (R && R.empresa)}),
       obs: limparObs(R && R.observacao), posto: String(r.posto || (R && R.posto) || '').toUpperCase(), prod: r.produto || (R && R.produto) || '',
       km: Number(r.kmHor != null && r.kmHor !== '' ? r.kmHor : (R && !ehPend && !r.quantidade ? R.kmEsperado : '')) || 0, litros: Number(r.quantidade)||0, media: mediaDe(r, ehPend), valor: Number(r.precoTotal)||0,
-      nf: r.nf || r.nfSugerido || '', obra: ehPend ? '' : obraDoReg(r)
+      nf: r.nf || r.nfSugerido || '', obra: ehPend ? '' : obraDoReg(r),
+      alertas: ehPend ? [] : (ALERTAS_LANC.get(r.id) || [])
     });
     (PENDENTES||[]).forEach(p=>{ const k = String(p.requisicao||'').trim(); if(k) usadasComRegistro.add(k); out.push(nova('pendente', p, reqPorNum.get(k), true)); });
     (DB||[]).forEach(r=>{
@@ -12911,7 +12921,7 @@ if('serviceWorker' in navigator){
     return out;
   }
   function ordenar(lista){
-    const num = new Set(['litros','media','valor','num','km']);
+    const num = new Set(['litros','media','valor','num','km','hor']);
     const get = l => ordCol === 'etapa' ? ETAPAS[l.etapa].rot : l[ordCol];
     lista.sort((a,b)=>{
       let x = get(a), y = get(b);
@@ -12927,13 +12937,13 @@ if('serviceWorker' in navigator){
       if(f.fim && (!l.data || l.data > f.fim)) return false;
       if(f.posto && String(l.posto||'').toUpperCase() !== f.posto) return false;
       if(comEtapa && etapaSel && l.etapa !== etapaSel) return false;
-      if(f.busca && ![l.num,l.equip,l.mot,l.emp,l.posto,l.prod,l.nf,l.obs,l.data ? fmtDate(l.data) : '', ETAPAS[l.etapa].rot].join(' ').toUpperCase().includes(f.busca)) return false;
+      if(f.busca && ![l.num,l.equip,l.mot,l.emp,l.posto,l.prod,l.nf,l.obs,l.data ? fmtDate(l.data) : '', ETAPAS[l.etapa].rot, (l.alertas && l.alertas.length) ? 'ALERTA ' + l.alertas.map(a=>a.texto).join(' ') : ''].join(' ').toUpperCase().includes(f.busca)) return false;
       return true;
     });
   }
 
   /* ---- larguras de coluna (arrastar a borda do título) ---- */
-  const COLS = [['etapa','Etapa',200],['num','Req Nº',80],['data','Data',100],['equip','Equip.',95],['mot','Motorista',230],['emp','Empresa',220],['posto','Posto',150],['prod','Produto',100],['km','Km / Hor',95,'n'],['litros','Litros',85,'n'],['media','Média km/L',100,'n'],['valor','Valor',105,'n'],['nf','NF',80]];
+  const COLS = [['etapa','Etapa',200],['num','Req Nº',80],['data','Data',100],['equip','Equip.',95],['mot','Motorista',230],['emp','Empresa',220],['posto','Posto',150],['prod','Produto',100],['km','Km / Hor',95,'n'],['hor','Horímetro',90,'n'],['litros','Litros',85,'n'],['media','Média km/L',100,'n'],['valor','Valor',105,'n'],['nf','NF',80]];
   const LS_COLW = 'ap_colw_v1';
   const LS_ORD = 'ap_colord_v1';
   function ordemColunas(){
@@ -12951,7 +12961,7 @@ if('serviceWorker' in navigator){
   }
   function celula(id, l){
     switch(id){
-      case 'etapa': return `<td><span class="ap-badge" style="color:${ETAPAS[l.etapa].cor};background:${ETAPAS[l.etapa].bg};">${ETAPAS[l.etapa].rot}</span></td>`;
+      case 'etapa': return `<td><span class="ap-badge" style="color:${ETAPAS[l.etapa].cor};background:${ETAPAS[l.etapa].bg};">${ETAPAS[l.etapa].rot}</span>${(l.alertas && l.alertas.length) ? ` <span class="ap-badge" style="color:#7a1c14;background:#fde2df;" title="${esc(l.alertas.map(a=>a.texto).join(' | '))}">⚠️ ${l.alertas.length} alerta${l.alertas.length>1?'s':''}</span>` : ''}</td>`;
       case 'num': return `<td>${esc(l.num||'—')}</td>`;
       case 'data': return `<td>${l.data?fmtDate(l.data):'—'}</td>`;
       case 'equip': return `<td>${esc(l.equip)}</td>`;
@@ -12960,6 +12970,7 @@ if('serviceWorker' in navigator){
       case 'posto': return `<td>${esc(l.posto)}</td>`;
       case 'prod': return `<td>${esc(l.prod)}</td>`;
       case 'km': return `<td class="n">${l.km?fmtNum(l.km,0):'—'}</td>`;
+      case 'hor': return `<td class="n">${l.hor?fmtNum(l.hor,0):'—'}</td>`;
       case 'litros': return `<td class="n">${l.litros?fmtNum(l.litros,2):'—'}</td>`;
       case 'media': return `<td class="n">${l.media?fmtNum(l.media,2):'—'}</td>`;
       case 'valor': return `<td class="n">${l.valor?fmtMoney(l.valor):'—'}</td>`;
@@ -12978,7 +12989,8 @@ if('serviceWorker' in navigator){
     return `<label class="ap-f" style="flex:${larg||1} 1 ${larg?larg*60:110}px;"><span>${rot}</span><input type="text" data-f="${id}" value="${esc(val == null ? '' : val)}" autocomplete="off"></label>`;
   }
   function painel(l){
-    const info = `<div class="ap-det-info">${esc(l.mot)||'—'} · ${esc(l.equip)||'—'} · ${esc(l.emp)||'—'} · ${esc(l.prod)||'—'}${l.num ? ' · Req <b>'+esc(l.num)+'</b>' : ''}${l.obra ? ' · Obra '+esc(l.obra) : ''}${l.obs ? '<br>📝 <b>Obs. da requisição:</b> '+esc(l.obs) : ''}</div>`;
+    const blocoAlertas = (l.alertas && l.alertas.length) ? `<div class="helper" style="margin:4px 0 8px;padding:6px 10px;border-radius:8px;background:#fde2df;color:#7a1c14;">${l.alertas.map(a=>'⚠️ '+esc(a.texto)).join('<br>')}</div>` : '';
+    const info = blocoAlertas + `<div class="ap-det-info">${esc(l.mot)||'—'} · ${esc(l.equip)||'—'} · ${esc(l.emp)||'—'} · ${esc(l.prod)||'—'}${l.num ? ' · Req <b>'+esc(l.num)+'</b>' : ''}${l.obra ? ' · Obra '+esc(l.obra) : ''}${l.obs ? '<br>📝 <b>Obs. da requisição:</b> '+esc(l.obs) : ''}</div>`;
     const ir = (aba, txt)=>`<button type="button" class="btn ghost" data-ir="${aba}" data-num="${esc(l.num)}">${txt}</button>`;
     if(l.tipo === 'req'){
       const aberta = l.reqStatus === 'aberta';
@@ -13074,7 +13086,7 @@ if('serviceWorker' in navigator){
         <div style="display:flex;gap:6px;"><button type="button" class="btn ghost" id="ap-colordem" title="Mudar a ordem das colunas">↕ Ordem das colunas</button><button type="button" class="btn ghost" id="ap-colreset" title="Voltar as colunas ao tamanho e à ordem padrão">↔ Padrão</button><button type="button" class="btn secondary" id="ap-export">⬇️ Exportar CSV</button></div>
       </div>
       <div id="ap-ordpanel" class="ap-ordpanel" style="display:${ordPainelAberto?'flex':'none'};">${COLS_ORD.map((c,i)=>`<span class="ap-ordit"><button type="button" data-mv="${c[0]}" data-dir="-1" ${i===0?'disabled':''}>◀</button>${c[1]}<button type="button" data-mv="${c[0]}" data-dir="1" ${i===COLS_ORD.length-1?'disabled':''}>▶</button></span>`).join('')}</div>
-      <div class="helper" style="margin:0 0 8px;">Cada linha é um registro: requisição ainda sem lançar, lançamento aguardando revisão ou lançamento já gravado. ⚠️ em vermelho = algo inconsistente. <b>Clique na linha</b> (ou em ✏️ Editar) para abrir os dados embaixo e corrigir km, litros, valor, NF, data ou posto. <b>Arraste a borda do título</b> para ajustar a largura; clique no título para ordenar. Mostrando ${vis.length} de ${lista.length} · ${fmtNum(somaL,2)} L · ${fmtMoney(somaV)}. Obra: <b>${esc(OBRA_ATIVA || 'todas as carregadas')}</b>.</div>
+      <div class="helper" style="margin:0 0 8px;">Cada linha é um registro: requisição ainda sem lançar, lançamento aguardando revisão ou lançamento já gravado. ⚠️ em vermelho = algo inconsistente (incluindo os alertas de km, KM/L e data da Base — digite <b>alerta</b> na busca pra ver só esses). <b>Clique na linha</b> (ou em ✏️ Editar) para abrir os dados embaixo e corrigir km, litros, valor, NF, data ou posto. <b>Arraste a borda do título</b> para ajustar a largura; clique no título para ordenar. Mostrando ${vis.length} de ${lista.length} · ${fmtNum(somaL,2)} L · ${fmtMoney(somaV)}. Obra: <b>${esc(OBRA_ATIVA || 'todas as carregadas')}</b>.</div>
       <div style="overflow:auto;max-height:72vh;"><table class="ap-tab-conf" style="table-layout:fixed;width:${wTotal}px;"><colgroup>${COLS_ORD.map(c=>`<col data-col="${c[0]}" style="width:${larg[c[0]]}px">`).join('')}<col style="width:${wAcao}px"></colgroup><thead><tr>${COLS_ORD.map(c=>`<th class="ord ${c[3]||''}" data-ord="${c[0]}" draggable="true" title="Clique para ordenar · arraste o título para mudar a posição · arraste a borda para mudar a largura">${c[1]}${ordCol===c[0] ? (ordDir>0?' ▲':' ▼') : ''}<span class="ap-rz" data-rz="${c[0]}"></span></th>`).join('')}<th></th></tr></thead><tbody>
       ${linhas}
       </tbody></table></div>
@@ -13130,9 +13142,9 @@ if('serviceWorker' in navigator){
     const mais = $('ap-mais'); if(mais) mais.addEventListener('click', ()=>{ limite += 200; renderConf(true); });
     box.querySelectorAll('[data-ir]').forEach(b=>b.addEventListener('click', ()=>{ if(b.dataset.num){ $('ap-busca').value = b.dataset.num; aplicarFiltro(); } irSub(b.dataset.ir); }));
     $('ap-export').addEventListener('click', ()=>{
-      const cab = ['Etapa','Req','Data','Equipamento','Motorista','Empresa','Posto','Produto','Km/Hor','Litros','Média km/L','Valor','NF'];
+      const cab = ['Etapa','Req','Data','Equipamento','Motorista','Empresa','Posto','Produto','Km/Hor','Horímetro','Litros','Média km/L','Valor','NF'];
       const q = v => '"' + String(v == null ? '' : v).replace(/"/g,'""') + '"';
-      const csv = [cab.map(q).join(';')].concat(lista.map(l=>[ETAPAS[l.etapa].rot,l.num,l.data?fmtDate(l.data):'',l.equip,l.mot,l.emp,l.posto,l.prod,l.km||'',l.litros||'',l.media ? String(Math.round(l.media*100)/100).replace('.',',') : '',l.valor||'',l.nf].map(q).join(';'))).join('\r\n');
+      const csv = [cab.map(q).join(';')].concat(lista.map(l=>[ETAPAS[l.etapa].rot,l.num,l.data?fmtDate(l.data):'',l.equip,l.mot,l.emp,l.posto,l.prod,l.km||'',l.hor||'',l.litros||'',l.media ? String(Math.round(l.media*100)/100).replace('.',',') : '',l.valor||'',l.nf].map(q).join(';'))).join('\r\n');
       const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿'+csv],{type:'text/csv;charset=utf-8;'})); a.download = 'conferencia_'+todayStr()+'.csv'; document.body.appendChild(a); a.click(); a.remove();
     });
   }
