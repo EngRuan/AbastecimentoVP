@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796209793';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796210011';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4297,12 +4297,18 @@ function renderCruzamentoPostos(){
       const pc = POSTOS.find(x=>x.nome === alvo); if(!pc) return;
       btn.disabled = true; btn.textContent = 'Vinculando...';
       try{
-        const apelidos = nomesDoPosto(pc).slice(1).concat([nome]).filter((v,i,a)=>a.indexOf(v) === i).join('; ');
+        _salvarAliasLocalPosto(pc.nome, nome);                                   // vale já, neste aparelho
+        const apelidos = String(pc.apelidos||'').split(/[;|]/).map(x=>x.trim()).filter(Boolean).concat([nome]).filter((v,i,a)=>a.indexOf(v) === i).join('; ');
         const j = await postarAcao({ action:'salvarPosto', dados: Object.assign({}, pc, { apelidos, novo:false }) });
-        if(j.status !== 'ok'){ toast('❌ Não vinculou: ' + (j.mensagem || 'falha')); btn.disabled = false; btn.textContent = '🔗 Vincular'; return; }
-        const k = POSTOS.findIndex(x=>x.nome === pc.nome); POSTOS[k] = j.posto || Object.assign({}, pc, { apelidos });
+        if(j.status !== 'ok'){ toast('❌ O servidor não gravou (' + (j.mensagem || 'falha') + '). O vínculo vale só neste aparelho por enquanto.'); }
+        else {
+          const k = POSTOS.findIndex(x=>x.nome === pc.nome);
+          const gravou = j.posto && String(j.posto.apelidos||'').toUpperCase().includes(nome.toUpperCase());
+          POSTOS[k] = Object.assign({}, pc, j.posto || {}, { apelidos: (j.posto && j.posto.apelidos) || apelidos });
+          if(!gravou) toast('⚠️ O servidor respondeu mas não confirmou o apelido — confira se o Apps Script novo está implantado.');
+        }
         renderCruzamentoPostos(); try{ renderListaPostos(); }catch(_e){}
-        toast(`🔗 "${nome}" agora é reconhecido como ${pc.nome}.`);
+        if(j.status === 'ok') toast(`🔗 "${nome}" agora é reconhecido como ${pc.nome}.`);
       }catch(err){ console.error(err); toast('❌ Falha ao vincular: ' + err.message); btn.disabled = false; btn.textContent = '🔗 Vincular'; }
     });
   });
@@ -6717,7 +6723,10 @@ async function textoDoPdf(arquivo){
 /* ---- Posto: o cupom traz a RAZÃO SOCIAL ("AUTO POSTO IRMAOS LIMA LTDA") e o cadastro usa o nome
    FANTASIA ("POSTO IRMAOS LIMA"). Vincula pelo CNPJ, pelos "outros nomes" do cadastro ou por nome parecido. */
 function _palavrasPosto(n){ return _normTxt(n).split(' ').filter(w=>w && !['AUTO','POSTO','LTDA','ME','EPP','SA','EIRELI','COMERCIO','DE','DO','DA','E','COM','COMB','COMBUSTIVEIS','DERIVADOS','PETROLEO'].includes(w)); }
-function nomesDoPosto(p){ return [p.nome].concat(String(p.apelidos||'').split(/[;|]/)).map(x=>String(x||'').trim()).filter(Boolean); }
+/* Vínculos feitos neste aparelho — garantem que o vínculo NÃO some mesmo se o servidor demorar/não gravar a coluna de apelidos. */
+function _aliasLocalPosto(){ try{ return JSON.parse(localStorage.getItem('POSTO_ALIAS_LOCAL') || '{}') || {}; }catch(_e){ return {}; } }
+function _salvarAliasLocalPosto(nomePosto, apelido){ try{ const m = _aliasLocalPosto(); const l = m[nomePosto] || []; if(!l.includes(apelido)) l.push(apelido); m[nomePosto] = l; localStorage.setItem('POSTO_ALIAS_LOCAL', JSON.stringify(m)); }catch(_e){} }
+function nomesDoPosto(p){ return [p.nome].concat(String(p.apelidos||'').split(/[;|]/)).concat(_aliasLocalPosto()[p.nome] || []).map(x=>String(x||'').trim()).filter(Boolean); }
 function resolverPosto(nome, cnpj){
   const lista = POSTOS || []; if(!lista.length) return null;
   const dig = String(cnpj||'').replace(/\D/g,'');
