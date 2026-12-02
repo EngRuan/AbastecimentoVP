@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796210011';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796229195';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -2766,7 +2766,7 @@ let _mutSeq = 0, _mutEmCurso = 0;   // gravações em andamento / já feitas: o 
         _mutSeq++; _mutEmCurso++;
         const _fim = ()=>{ _mutEmCurso = Math.max(0, _mutEmCurso - 1); _mutSeq++; };
         const _p = fetchOriginal(url, (()=>{ try{ if(typeof init.body === 'string' && init.body.charAt(0) === '{'){ const b = JSON.parse(init.body); if(b.obra === undefined){ b.obra = OBRA_ATIVA; return Object.assign({}, init, { body: JSON.stringify(b) }); } } }catch(_e){} return init; })());
-        _p.then(_fim, _fim);
+        _p.then(()=>{ try{ cacheInvalidarDados(); }catch(_e){} _fim(); }, _fim);   // depois de gravar, a cópia guardada fica velha: apaga pra não reabrir mostrando o dado antigo
         return _p;
       }
       if(typeof url === 'string' && SYNC_URL && url.indexOf(SYNC_URL) === 0){
@@ -7854,6 +7854,7 @@ function cacheSalvar(json){
     }catch(e){ console.warn('cache não salvo', e); }
   }, 800);
 }
+async function cacheInvalidarDados(){ try{ const db = await _idb(); db.transaction(CACHE_STORE,'readwrite').objectStore(CACHE_STORE).delete('ultimo'); }catch(e){} }
 async function cacheLimpar(){
   try{ sessionStorage.removeItem(UI_KEY); sessionStorage.removeItem('hist_completo'); }catch(e){}
   try{ const db = await _idb(); db.transaction(CACHE_STORE,'readwrite').objectStore(CACHE_STORE).delete('ultimo'); }catch(e){}
