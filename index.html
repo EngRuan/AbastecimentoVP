@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796207448';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796209793';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4277,19 +4277,41 @@ function renderCruzamentoPostos(){
   const cadastrados = new Set(POSTOS.map(p=>p.nome));
   const contagem = {};
   DB.forEach(r=>{ if(r.posto) contagem[r.posto] = (contagem[r.posto]||0)+1; });
-  const faltando = Object.keys(contagem).filter(p=>!cadastrados.has(p)).sort((a,b)=>contagem[b]-contagem[a]);
+  const faltando = Object.keys(contagem).filter(p=>!cadastrados.has(p) && !(POSTOS||[]).some(pc=>nomesDoPosto(pc).some(a=>_normTxt(a) === _normTxt(p)))).sort((a,b)=>contagem[b]-contagem[a]);   // nome já vinculado como apelido não conta como "sem cadastro"
   if(faltando.length===0){ card.style.display = 'none'; return; }
   card.style.display = 'block';
   box.innerHTML = faltando.map(p=>`
     <div class="usuario-item" data-posto="${escapeHtml(p)}">
       <div><div class="nome">${escapeHtml(p)}</div><div class="detalhe">${contagem[p]} lançamento(s) no histórico</div></div>
-      <div class="btn-row"><button class="btn secondary" data-cadastrar-posto="${escapeHtml(p)}">+ Cadastrar</button></div>
+      <div class="btn-row" style="align-items:center;gap:6px;flex-wrap:wrap;">
+        <select data-vinc-sel="${escapeHtml(p)}" title="Posto já cadastrado que é o MESMO que esse nome" style="max-width:220px;"><option value="">Vincular a…</option>${(POSTOS||[]).map(pc=>`<option value="${escapeHtml(pc.nome)}" ${(()=>{ const r = resolverPosto(p, ''); return r && r.posto.nome === pc.nome ? 'selected' : ''; })()}>${escapeHtml(pc.nome)}</option>`).join('')}</select>
+        <button class="btn" data-vincular-posto="${escapeHtml(p)}">🔗 Vincular</button>
+        <button class="btn secondary" data-cadastrar-posto="${escapeHtml(p)}">+ Cadastrar</button>
+      </div>
     </div>`).join('');
+  box.querySelectorAll('[data-vincular-posto]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const nome = btn.dataset.vincularPosto;
+      const sel = box.querySelector(`[data-vinc-sel="${CSS.escape(nome)}"]`);
+      const alvo = sel && sel.value; if(!alvo){ toast('Escolhe em "Vincular a…" qual posto cadastrado é esse.'); return; }
+      const pc = POSTOS.find(x=>x.nome === alvo); if(!pc) return;
+      btn.disabled = true; btn.textContent = 'Vinculando...';
+      try{
+        const apelidos = nomesDoPosto(pc).slice(1).concat([nome]).filter((v,i,a)=>a.indexOf(v) === i).join('; ');
+        const j = await postarAcao({ action:'salvarPosto', dados: Object.assign({}, pc, { apelidos, novo:false }) });
+        if(j.status !== 'ok'){ toast('❌ Não vinculou: ' + (j.mensagem || 'falha')); btn.disabled = false; btn.textContent = '🔗 Vincular'; return; }
+        const k = POSTOS.findIndex(x=>x.nome === pc.nome); POSTOS[k] = j.posto || Object.assign({}, pc, { apelidos });
+        renderCruzamentoPostos(); try{ renderListaPostos(); }catch(_e){}
+        toast(`🔗 "${nome}" agora é reconhecido como ${pc.nome}.`);
+      }catch(err){ console.error(err); toast('❌ Falha ao vincular: ' + err.message); btn.disabled = false; btn.textContent = '🔗 Vincular'; }
+    });
+  });
   box.querySelectorAll('[data-cadastrar-posto]').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       resetFormPosto();
       document.getElementById('p-nome').value = btn.dataset.cadastrarPosto;
-      document.getElementById('form-posto').scrollIntoView({behavior:'smooth'});
+      try{ window.scrollTo({top:0, behavior:'smooth'}); document.getElementById('p-nome').focus(); }catch(_e){}
+      toast('Nome preenchido no formulário lá em cima — confira e clique em Adicionar posto.');
     });
   });
 }
