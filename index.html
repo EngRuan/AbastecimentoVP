@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796131921';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796206253';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4893,15 +4893,36 @@ function lancamentoDaReq(r){
   const k = String(r && r.numero != null ? r.numero : '').trim(); if(!k) return null;
   return (DB||[]).find(x=>String(x.requisicao||'').trim() === k) || (PENDENTES||[]).find(x=>String(x.requisicao||'').trim() === k) || null;
 }
-async function vincularRequisicaoUI(id){
+async function vincularRequisicaoUI(id, silencioso){
   try{
     const resp = await fetch(SYNC_URL, { method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body: JSON.stringify({ action:'vincularRequisicao', id, idToken: ID_TOKEN }) });
     const json = await parseJsonResponse(resp);
-    if(json.status !== 'ok'){ toast(json.mensagem || 'Falha ao vincular.'); return false; }
+    if(json.status !== 'ok'){ if(!silencioso) toast(json.mensagem || 'Falha ao vincular.'); return false; }
     REQUISICOES_EMITIDAS = json.requisicoesEmitidas || REQUISICOES_EMITIDAS;
     try{ renderListaRequisicoesAdmin(); }catch(_e){}
     return true;
-  }catch(err){ console.error(err); toast('Falha ao vincular: ' + err.message); return false; }
+  }catch(err){ console.error(err); if(!silencioso) toast('Falha ao vincular: ' + err.message); return false; }
+}
+/* Sincroniza sozinho: requisição ABERTA que já tem lançamento aprovado com o mesmo número E a mesma placa/equipamento
+   é baixada (fechada) sem lançar de novo. Se a placa for diferente (posto errou o número), NÃO baixa — fica pra conferir. */
+let _autoBaixaRodando = false;
+const _autoBaixaTentadas = new Set();
+async function sincronizarRequisicoesComLancamentos(){
+  if(_autoBaixaRodando || !USUARIO_ATUAL || !SYNC_URL || !ID_TOKEN) return 0;
+  const nv = Number(USUARIO_ATUAL.nivel || 0); if(nv < 3) return 0;
+  _autoBaixaRodando = true; let n = 0;
+  try{
+    const alvo = (REQUISICOES_EMITIDAS||[]).filter(r=>{
+      if(r.status !== 'aberta' || _autoBaixaTentadas.has(r.id)) return false;
+      const k = String(r.numero||'').trim(); if(!k) return false;
+      const L = (DB||[]).find(x=>String(x.requisicao||'').trim() === k); if(!L) return false;
+      const pr = normPlaca(r.equipamento || r.placa), pl = normPlaca(L.equipamento);
+      return !pr || !pl || pr === pl;
+    });
+    for(const r of alvo){ _autoBaixaTentadas.add(r.id); if(await vincularRequisicaoUI(r.id, true)) n++; }
+    if(n){ toast(`🔗 ${n} requisição(ões) baixada(s) automaticamente (já tinham lançamento).`); try{ renderListaRequisicoesAdmin(); renderAprovacoes(); }catch(_e){} }
+  }catch(e){ console.error(e); }
+  _autoBaixaRodando = false; return n;
 }
 async function vincularTodasReqUI(){
   const alvo = (REQUISICOES_EMITIDAS||[]).filter(r=>r.status==='aberta' && lancamentoDaReq(r));
@@ -7470,34 +7491,41 @@ async function rejeitarPendentesEmLote(){
   if(!alvo.length){ toast('Marque os lançamentos que quer rejeitar (ou "Selecionar todos").'); return; }
   const ok = await confirmModal('Rejeitar em lote', `Vai APAGAR ${alvo.length} lançamento(s) pendente(s) sem mandar pra planilha. Não dá pra desfazer. Continuar?`);
   if(!ok) return;
-  let feitos = 0, falhas = 0;
+  let feitos = 0, falhas = 0, motivo = '';
   for(const p of alvo){
     try{
       const json = await postarAcao({ action:'rejeitarPendente', id:p.id });
       if(json.status === 'ok'){ feitos++; PEND_SEL.delete(String(p.id)); delete PEND_RASCUNHO[p.id]; delete NOTA_PREENCHIDA[p.id]; if(json.pendentes) PENDENTES = json.pendentes; else PENDENTES = PENDENTES.filter(x=>x.id!==p.id); }
-      else falhas++;
+      else if(/não encontrado/i.test(json.mensagem||'')){ feitos++; PEND_SEL.delete(String(p.id)); PENDENTES = PENDENTES.filter(x=>x.id!==p.id); }
+      else{ falhas++; motivo = json.mensagem || motivo; }
     }catch(_){ falhas++; }
   }
   renderListaPendentes();
-  toast(`${feitos} rejeitado(s)${falhas ? ', '+falhas+' com falha' : ''}.`);
+  toast(`${feitos} rejeitado(s)${falhas ? ', '+falhas+' com falha' + (motivo ? ' — ' + motivo : '') : ''}.`);
 }
 async function rejeitarPendenteUI(id){
   const ok = await confirmModal('Rejeitar lançamento', 'Isso apaga o lançamento pendente sem mandar pra planilha (o motorista NÃO é avisado). Continuar?');
   if(!ok) return;
+  const copia = PENDENTES.slice();
+  PENDENTES = PENDENTES.filter(p=>String(p.id)!==String(id));           // some da tela na hora
+  PEND_SEL.delete(String(id));
+  renderListaPendentes();
+  toast('⏳ Rejeitando...');
   try{
-    const resp = await fetch(SYNC_URL, {
-      method:'POST',
-      headers:{'Content-Type':'text/plain;charset=utf-8'},
-      body: JSON.stringify({ action:'rejeitarPendente', id, idToken: ID_TOKEN })
-    });
-    const json = await parseJsonResponse(resp);
-    if(json.status !== 'ok'){ toast(json.mensagem || 'Falha ao rejeitar.'); return; }
-    PENDENTES = json.pendentes || PENDENTES.filter(p=>p.id!==id);
+    const json = await postarAcao({ action:'rejeitarPendente', id });   // repete sozinho se o sistema estiver ocupado
+    const jaSumiu = json && /não encontrado/i.test(json.mensagem || '');
+    if(json.status !== 'ok' && !jaSumiu){
+      PENDENTES = copia; renderListaPendentes();                        // volta o card se o servidor recusou
+      toast('❌ Não rejeitou: ' + (json.mensagem || 'falha desconhecida'));
+      return;
+    }
+    if(json.pendentes) PENDENTES = json.pendentes;
+    delete PEND_RASCUNHO[id]; delete NOTA_PREENCHIDA[id];
     renderListaPendentes();
-    toast('Lançamento rejeitado.');
+    toast(jaSumiu ? 'Esse lançamento já tinha sido removido.' : '✅ Lançamento rejeitado.');
   }catch(err){
-    console.error(err);
-    toast('Falha ao rejeitar: ' + err.message);
+    console.error(err); PENDENTES = copia; renderListaPendentes();
+    toast('❌ Falha ao rejeitar: ' + err.message);
   }
 }
 
@@ -7658,6 +7686,7 @@ async function _pullReal(){
     populateReqSelects();
     renderListaRequisicoesAdmin();
     renderSelecaoRequisicaoMotorista();
+    setTimeout(()=>{ try{ sincronizarRequisicoesComLancamentos(); }catch(_e){} }, 1500);
     restaurarCampos(_snapCampos);
     cacheSalvar(json);
   }catch(err){ console.warn('Falha ao atualizar em segundo plano:', err); }
