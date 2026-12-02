@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796206253';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796207448';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4907,6 +4907,27 @@ async function vincularRequisicaoUI(id, silencioso){
    é baixada (fechada) sem lançar de novo. Se a placa for diferente (posto errou o número), NÃO baixa — fica pra conferir. */
 let _autoBaixaRodando = false;
 const _autoBaixaTentadas = new Set();
+/* Lançamento já APROVADO (na base) igual a esse pendente: mesmo nº de requisição + mesma placa. */
+function duplicadoDaPend(p){
+  const k = normReqNum(p.requisicao); if(!k) return null;
+  const pl = normPlaca(p.equipamento);
+  return (DB||[]).find(x=>normReqNum(x.requisicao) === k && (!pl || !normPlaca(x.equipamento) || normPlaca(x.equipamento) === pl)) || null;
+}
+async function descartarDuplicadosPend(){
+  const alvo = (PENDENTES||[]).filter(p=>duplicadoDaPend(p));
+  if(!alvo.length){ toast('Nenhum pendente duplicado.'); return; }
+  const ok = await confirmModal('Descartar duplicados', `${alvo.length} lançamento(s) aguardando revisão já existem aprovados com o mesmo nº de requisição e placa. Descartar esses ${alvo.length} pendentes (o lançamento aprovado não é mexido)?`);
+  if(!ok) return;
+  let f = 0; for(const p of alvo){ try{ const j = await postarAcao({ action:'rejeitarPendente', id:p.id }); if(j.status === 'ok' || /não encontrado/i.test(j.mensagem||'')){ f++; PENDENTES = j.pendentes || PENDENTES.filter(x=>x.id !== p.id); PEND_SEL.delete(String(p.id)); } }catch(_e){} }
+  renderListaPendentes(); toast(`${f} duplicado(s) descartado(s).`);
+}
+async function sincronizarAprovarUI(){
+  _autoBaixaTentadas.clear();
+  const n = await sincronizarRequisicoesComLancamentos();
+  const d = (PENDENTES||[]).filter(p=>duplicadoDaPend(p)).length;
+  renderListaPendentes();
+  toast(`🔄 Sincronizado: ${n} requisição(ões) baixada(s)${d ? ` · ${d} pendente(s) duplicado(s) (veja o aviso nos cards)` : ''}.`);
+}
 async function sincronizarRequisicoesComLancamentos(){
   if(_autoBaixaRodando || !USUARIO_ATUAL || !SYNC_URL || !ID_TOKEN) return 0;
   const nv = Number(USUARIO_ATUAL.nivel || 0); if(nv < 3) return 0;
@@ -6443,7 +6464,8 @@ function renderListaPendentes(){
   PEND_SEL.forEach(id=>{ if(!PENDENTES.some(p=>String(p.id)===id)) PEND_SEL.delete(id); });
   const barraLote = `<div id="barra-lote-pend" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:#eef3fc;border:1px solid #cdd8f0;border-radius:12px;padding:10px 12px;margin-bottom:10px;"><label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;"><input type="checkbox" id="pend-sel-todos" style="width:auto;"> Selecionar todos (${visiveis.length})</label><button type="button" class="btn" id="btn-aprovar-lote" style="background:#0b6b3a;">⚡ Aprovar selecionados e gerar requisição</button><button type="button" class="btn ghost" id="btn-rejeitar-lote">🗑️ Rejeitar selecionados</button><span id="pend-sel-info" class="helper" style="margin:0;"></span></div>`;
   const avisoFiltro = filtroAtivo ? `<div class="helper" style="margin:0 0 8px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;">Filtro ativo (${escapeHtml(descFiltro)}): mostrando ${visiveis.length} de ${PENDENTES.length}. <button type="button" class="btn secondary" id="btn-limpar-filtro-pend">Limpar busca e datas</button></div>` : '';
-  box.innerHTML = avisoFiltro + barraLote + visiveis.map(p=>{
+  const barraSync = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;"><button type="button" class="btn secondary" id="btn-sync-aprovar">🔄 Sincronizar com lançamentos</button>${(PENDENTES||[]).some(p=>duplicadoDaPend(p)) ? '<button type="button" class="btn secondary" id="btn-descartar-dup">🗑️ Descartar pendentes duplicados</button>' : ''}</div>`;
+  box.innerHTML = avisoFiltro + barraSync + barraLote + visiveis.map(p=>{
     const np = NOTA_PREENCHIDA[p.id] || {};
     const rasc = PEND_RASCUNHO[p.id] || {};
     const visualPend = `<label style="display:flex;align-items:center;gap:6px;font-size:12px;margin:0 0 6px;cursor:pointer;"><input type="checkbox" data-pend-sel="${escapeHtml(p.id)}" style="width:auto;" ${PEND_SEL.has(String(p.id)) ? 'checked' : ''}> Incluir na aprovação em lote</label>` + cartaoVisualPendente(p, np, rasc);
@@ -6457,6 +6479,7 @@ function renderListaPendentes(){
           return `<div class="helper" style="margin:4px 0 0;font-size:12px;">🎫 Requisição ${escapeHtml(String(rq.numero))}: ${escapeHtml(rq.produto||'ETANOL')}${(p.produto && rq.produto && String(p.produto).toUpperCase() !== String(rq.produto).toUpperCase()) ? ` <span style="color:var(--bad);font-weight:700;">⚠️ lançado como ${escapeHtml(p.produto)}</span>` : ''}${kmq != null && !isNaN(kmq) ? ` · <b>Km sugerido: ${fmtNum(kmq,0)}</b> ${(p.kmHor != null && Number(p.kmHor) !== kmq) ? `<span style="color:var(--bad);">(informado ${fmtNum(p.kmHor,0)})</span> ` : ''}<button type="button" class="btn ghost" data-usar-km-req="${escapeHtml(p.id)}" data-km="${kmq}" style="padding:1px 8px;font-size:11.5px;">usar este Km</button>` : ''}${itx ? ' · itens: ' + escapeHtml(itx) : ''}</div>`;
         })()}
         <div class="pend-analise" data-analise="${escapeHtml(p.id)}">${analisePendenteHtml(p, {kmHor: (rasc.kmHor !== undefined && rasc.kmHor !== '') ? Number(rasc.kmHor) : (np.kmHor != null ? Number(np.kmHor) : undefined), quantidade: (rasc.quantidade !== undefined && rasc.quantidade !== '') ? Number(rasc.quantidade) : (np.quantidade != null ? Number(np.quantidade) : undefined)})}</div>
+        ${(()=>{ const dup = duplicadoDaPend(p); return dup ? `<div class="helper" style="margin:6px 0 0;font-size:12px;color:var(--bad);font-weight:700;">⚠️ DUPLICADO: já existe lançamento aprovado com essa requisição (${escapeHtml(fmtDate(dup.data))} · ${escapeHtml(String(dup.quantidade||''))} L · ${escapeHtml(fmtPlaca(dup.equipamento))}). Use "Rejeitar" pra descartar este pendente.</div>` : ''; })()}
         ${p.motivo ? `<div class="helper" style="margin:4px 0 0;font-size:12px;color:var(--bad);font-weight:600;">🔐 Aguardando autorização: ${escapeHtml(p.motivo)}</div>` : ''}
         ${(p.fotoUrlCupom||p.fotoUrlRequisicao) ? `<br><span style="color:var(--gray);">${p.fotoUrlCupom?`<a href="${escapeHtml(p.fotoUrlCupom)}" target="_blank" rel="noopener">📎 foto do cupom</a>`:''} ${p.fotoUrlRequisicao?`<a href="${escapeHtml(p.fotoUrlRequisicao)}" target="_blank" rel="noopener">📎 foto da requisição</a>`:''}</span>` : ''}
       </div>`;
@@ -6514,6 +6537,8 @@ function renderListaPendentes(){
   if(_todos) _todos.addEventListener('change', ()=>{ box.querySelectorAll('[data-pend-sel]').forEach(cb=>{ cb.checked = _todos.checked; if(_todos.checked) PEND_SEL.add(cb.dataset.pendSel); else PEND_SEL.delete(cb.dataset.pendSel); }); _infoLote(); });
   const _bl = document.getElementById('btn-aprovar-lote'); if(_bl) _bl.addEventListener('click', aprovarPendentesEmLote);
   const _brl = document.getElementById('btn-rejeitar-lote'); if(_brl) _brl.onclick = rejeitarPendentesEmLote;
+  const _bsa = document.getElementById('btn-sync-aprovar'); if(_bsa) _bsa.onclick = sincronizarAprovarUI;
+  const _bdd = document.getElementById('btn-descartar-dup'); if(_bdd) _bdd.onclick = descartarDuplicadosPend;
   _infoLote();
   box.querySelectorAll('[data-gerar-req]').forEach(btn=>{
     btn.addEventListener('click', ()=>{
