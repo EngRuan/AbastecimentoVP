@@ -2701,7 +2701,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796229195';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796231875';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4026,6 +4026,36 @@ function podeEditarRegistro(r){
   // pra outra pessoa, isso agora é só de nível 3 pra cima
   if(USUARIO_ATUAL.papel !== 'motorista') return pode('editar_base');
   return normalizarNomeCliente(r.motorista) === normalizarNomeCliente(USUARIO_ATUAL.nome);
+}
+/* NF FECHADA: não deixa acrescentar, excluir nem mexer em valor/litros/NF/posto... mas o KM continua liberado pra correção. */
+const NIVEL_MIN_KM_FECHADA = 6;   // só do nível 6 (master) pra cima corrige Km em NF fechada
+function podeEditarKmFechada(r){
+  if(!r || !nfFechadaCli(r.nf)) return false;
+  if(!USUARIO_ATUAL) return true;
+  const mapa = { dono:7, master:6, gestor:5, coordenador:4, admin:3, auxiliar:2, motorista:1 };
+  const nv = Number(USUARIO_ATUAL.nivel) || mapa[USUARIO_ATUAL.papel] || 0;
+  return nv >= NIVEL_MIN_KM_FECHADA && pode('editar_base');
+}
+async function salvarSoKm(id, kmTexto){
+  const idx = DB.findIndex(x=>String(x.id) === String(id)); if(idx < 0){ toast('Lançamento não encontrado.'); return false; }
+  const r0 = DB[idx];
+  if(!podeEditarKmFechada(r0) && !podeEditarRegistro(r0)){ toast('Sem permissão pra alterar o Km.'); return false; }
+  const km = numBR(kmTexto);
+  if(isNaN(km) || km < 0){ toast('Km inválido.'); return false; }
+  const rec = Object.assign({}, r0, { kmHor: km, obsKm: null, alertasAceitos: null });   // só o Km muda
+  DB[idx] = rec; recalcularTodasMedias(); saveDB();
+  const item = USUARIO_ATUAL ? outboxAdd('direto', rec, rec.equipamento) : null;
+  const res = await pushToSheets(false);
+  if(res && res.status === 'ok'){ if(item) outboxRemove(item.oid, true); toast('💾 Km atualizado (NF continua fechada).'); }
+  else toast('⚠️ Km salvo neste aparelho; ainda não sincronizou com o Sheets (vai tentar de novo).');
+  try{ renderLancTable(); renderDashboard(); }catch(_e){}
+  return true;
+}
+function editarKmFechadaUI(id){
+  const r = DB.find(x=>String(x.id) === String(id)); if(!r) return;
+  const novo = window.prompt(`NF ${r.nf} está fechada: só o Km pode ser alterado.\n\n${r.equipamento || ''} · ${r.data || ''}\nKm/Hor atual: ${r.kmHor ?? '—'}\n\nNovo Km/Hor:`, r.kmHor ?? '');
+  if(novo === null) return;
+  salvarSoKm(id, novo).then(()=>{ try{ renderConf && 0; }catch(_e){} });
 }
 function podeExcluirRegistro(r){
   if(r && nfFechadaCli(r.nf)) return false;
@@ -9731,7 +9761,7 @@ function numParaInput(v){ return (v === null || v === undefined || v === '' || i
 function editRecord(id){
   const r = DB.find(x=>x.id===id);
   if(!r) return;
-  if(nfFechadaCli(r.nf)){ toast('🔒 A NF '+r.nf+' está fechada — não dá pra editar. Reabra a NF primeiro.'); return; }
+  if(nfFechadaCli(r.nf)){ if(podeEditarKmFechada(r)) return editarKmFechadaUI(id); toast('🔒 A NF '+r.nf+' está fechada — não dá pra editar. Reabra a NF primeiro.'); return; }
   if(!podeEditarRegistro(r)){ toast('Seu nível não tem permissão para editar lançamentos.'); return; }
   editingId = id;
   document.getElementById('form-title').textContent = 'Editando lançamento';
@@ -10086,7 +10116,7 @@ function renderLancTable(){
       <td class="row-actions">
         ${al ? `<button class="btn-alerta" onclick="abrirAlertaLancamento('${r.id}')" title="${escapeHtml(al.map(a=>a.texto).join(' | '))}">⚠️</button>` : ''}
         ${nfFechadaCli(r.nf) ? `<span title="NF fechada — travado" style="padding:0 6px;">🔒</span>` : ''}
-        ${podeEditarRegistro(r) ? `<button onclick="editRecord('${r.id}')" title="Editar">✏️</button>` : ''}
+        ${podeEditarRegistro(r) ? `<button onclick="editRecord('${r.id}')" title="Editar">✏️</button>` : (podeEditarKmFechada(r) ? `<button onclick="editarKmFechadaUI('${r.id}')" title="NF fechada — só o Km pode ser alterado">✏️ Km</button>` : '')}
         ${podeExcluirRegistro(r) ? `<button class="del" onclick="deleteRecord('${r.id}')" title="Excluir">🗑️</button>` : ''}
       </td>
     </tr>`;
@@ -13127,6 +13157,10 @@ if('serviceWorker' in navigator){
     const lanc = l.tipo === 'lanc';
     const r0 = lanc ? DB.find(x=>x.id===l.id) : null;
     const pode_ = lanc ? (r0 && podeEditarRegistro(r0)) : true;
+    if(!pode_ && r0 && podeEditarKmFechada(r0)){
+      const nrk = v => (v === null || v === undefined || v === '' || isNaN(v)) ? '' : String(v).replace('.',',');
+      return info + `<div class="helper" style="margin:6px 0;">🔒 NF ${esc(r0.nf)} fechada — não dá pra acrescentar, excluir nem mudar valor/litros. <b>O Km pode ser corrigido:</b></div><div class="ap-det-form">${campo('kmHor','Km / Hor', nrk(r0.kmHor), 1.2)}</div><div class="ap-det-btns"><button type="button" class="btn" data-ap-act="salvarkm">💾 Salvar Km</button><button type="button" class="btn ghost" data-ap-act="fechar">Cancelar</button><span class="ap-det-msg helper" style="margin:0;"></span></div>`;
+    }
     if(!pode_){
       return info + `<div class="helper" style="margin:6px 0;">${r0 && nfFechadaCli(r0.nf) ? '🔒 NF fechada — reabra a NF para editar.' : 'Seu nível não permite editar este lançamento.'}</div><div class="ap-det-btns">${ir('base','Ver na Base')}<button type="button" class="btn ghost" data-ap-act="fechar">Fechar</button></div>`;
     }
@@ -13264,6 +13298,7 @@ if('serviceWorker' in navigator){
         const a = b.dataset.apAct;
         if(a === 'fechar'){ editandoPainel = false; expandido = ''; renderConf(true); }
         else if(a === 'salvar') salvarPainel(l, tr, b);
+        else if(a === 'salvarkm'){ const i = tr.querySelector('[data-f="kmHor"]'); b.disabled = true; salvarSoKm(l.id, i ? i.value : '').then(ok=>{ b.disabled = false; if(ok){ editandoPainel = false; expandido = ''; renderConf(true); } }); }
         else if(a === 'vincular'){ b.disabled = true; vincularRequisicaoUI(l.reqId).then(ok=>{ if(ok){ toast('🔗 Vinculada.'); try{ renderConf(true); }catch(_e){} } else b.disabled = false; }); }
         else if(a === 'editreq'){ try{ abrirEdicaoRequisicao(l.reqId); }catch(e){ toast('Abra pela aba Requisições.'); } }
       }));
