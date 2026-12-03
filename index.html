@@ -8382,6 +8382,13 @@ function mvDados(){
 }
 let _mvCharts = [];
 let _mvCadAbertos = new Set();
+function mvAjustarLargura(){
+  document.querySelectorAll('#mv-resultado .mv-sticky').forEach(w=>{
+    const sc = w.closest('div[style*="overflow-x"]'); if(!sc) return;
+    w.style.position = 'sticky'; w.style.left = '0'; w.style.width = Math.max(300, sc.clientWidth - 6) + 'px'; w.style.boxSizing = 'border-box';
+  });
+}
+window.addEventListener('resize', ()=>{ try{ mvAjustarLargura(); }catch(_e){} });
 function mvIrPara(sel){
   setTimeout(()=>{ const el = document.querySelector(sel); if(!el || el.style.display === 'none') return;
     el.scrollIntoView({ behavior:'smooth', block:'center' });
@@ -8568,11 +8575,12 @@ function renderMediaVeiculos(){
           <td class="num">${d.melhor ? fmtNum(d.melhor,2) : '—'}</td><td class="num">${d.pior ? fmtNum(d.pior,2) : '—'}</td>
           <td>${d.obras.map(o=>`<span class="tag">${esc(o)}</span>`).join(' ')}${d.temFora ? ' <span class="tag" title="Tem abastecimento em outra obra (só consulta)">🔀</span>' : ''}${d.nPend ? ` <span class="tag" title="Abastecimentos aguardando revisão que entraram na conta">⏳ ${d.nPend}</span>` : ''}${d.nReq ? ` <span class="tag" title="Requisições usadas sem lançamento (só km)">🧾 ${d.nReq}</span>` : ''}</td>
           <td style="white-space:nowrap;"><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">${_mvAbertos.has(d.equip) ? 'Ocultar' : 'Ver abastecimentos'}</button> <button type="button" class="btn ghost" data-mv-cad="${esc(d.equip)}" title="Editar modelo e média do fabricante">✏️ Cadastro</button></td></tr>
-          <tr class="mv-cad" data-mvc="${esc(d.equip)}" style="display:${_mvCadAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvCadAbertos.has(d.equip) ? mvCadHtml(d) : ''}</td></tr>
-          <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:${_mvAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvAbertos.has(d.equip) ? mvDetalheHtml(d) : ''}</td></tr>`;
+          <tr class="mv-cad" data-mvc="${esc(d.equip)}" style="display:${_mvCadAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvCadAbertos.has(d.equip) ? `<div class="mv-sticky">${mvCadHtml(d)}</div>` : ''}</td></tr>
+          <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:${_mvAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvAbertos.has(d.equip) ? `<div class="mv-sticky">${mvDetalheHtml(d)}</div>` : ''}</td></tr>`;
       }).join('')}</tbody></table></div>
     <p class="helper" style="margin-top:8px;">Vermelho: consumindo mais que o fabricante (ou, sem referência, 20% abaixo da média geral) · laranja: média acima do fabricante (suspeita de km errado/abastecimento faltando) · tolerância ajustável no filtro. Litros e média incluem abastecimentos em outras obras (🔀); o <b>valor em R$ só conta esta obra</b>.</p>`;
   _mvGraficos(dados, frotaMed);
+  mvAjustarLargura();
 }
 function mvDetalheHtml(d){
   const esc = escapeHtml;
