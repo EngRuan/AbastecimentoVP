@@ -1859,14 +1859,38 @@ tr.al-sem td{background:#fff8e6;}
     <div class="card">
       <h2>⛽ Média de combustível por veículo</h2>
       <p class="helper">Mostra onde e quando cada veículo abasteceu, quantos litros e a média km/L — inclusive abastecimentos feitos em <b>outras obras</b> (marcados <span class="tag">outra obra · só consulta</span>). Eles servem só pra média fechar certo: <b>não entram em custo, valor nem fechamento</b>.</p>
-      <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;">
-        <div><label>De</label><input type="date" id="mv-ini"></div>
-        <div><label>Até</label><input type="date" id="mv-fim"></div>
-        <div><label>Veículos (vazio = todos)</label><input type="text" id="mv-equips" list="mv-equips-lista" placeholder="Ex.: VP0664, VP0585"></div>
-        <div><label>Combustível</label><select id="mv-prod"><option value="">Todos</option></select></div>
-        <div style="display:flex;gap:6px;"><button type="button" class="btn" id="mv-ok">Gerar</button><button type="button" class="btn secondary" id="mv-csv">⬇️ CSV</button></div>
+      <div class="filters">
+        <div class="field">
+          <label>De</label>
+          <input type="date" id="mv-ini">
+        </div>
+        <div class="field">
+          <label>Até</label>
+          <input type="date" id="mv-fim">
+        </div>
+        <div class="field">
+          <label>Equipamento</label>
+          <div class="multiselect" id="mv-equip" data-ms="equipamento">
+            <button type="button" class="ms-toggle">Todos</button>
+            <div class="ms-panel">
+              <input type="text" class="ms-search" placeholder="Buscar equipamento...">
+              <div class="ms-actions">
+                <button type="button" data-act="all">Selecionar todos</button>
+                <button type="button" data-act="none">Limpar</button>
+              </div>
+              <div class="ms-options"></div>
+            </div>
+          </div>
+        </div>
+        <div class="field">
+          <label>Combustível</label>
+          <select id="mv-prod"><option value="">Todos</option></select>
+        </div>
+        <div class="field" style="justify-content:flex-end;">
+          <label>&nbsp;</label>
+          <div style="display:flex;gap:6px;"><button type="button" class="btn" id="mv-ok">Gerar</button><button type="button" class="btn secondary" id="mv-csv">⬇️ CSV</button></div>
+        </div>
       </div>
-      <datalist id="mv-equips-lista"></datalist>
     </div>
     <div class="card" id="mv-resultado"></div>
   </section>
@@ -2718,7 +2742,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796298279';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796298929';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -8112,18 +8136,51 @@ function calcMediaKmL(equipamento, dataIso, kmHorAtual, quantidade, produto, exc
    km/Hor como desempate) e calcula a distância desde a leitura numérica
    anterior do mesmo equipamento. Chamar sempre que o DB for recarregado
    por completo (seed inicial, pull do Sheets, importação, restauração). */
+/* Âncoras da sequência de abastecimentos: o que JÁ foi abastecido mas ainda não virou lançamento oficial.
+   - Pendente (aguardando revisão): tem litros e km → entra na sequência como abastecimento normal.
+   - Requisição USADA sem lançamento: só tem o Km → marca a leitura (sem litros), pra a distância não "pular" o abastecimento.
+   Sem isso, um abastecimento ainda não lançado some da sequência e a média do seguinte sai alta demais. */
+function _ancorasAbastecimento(idsOficiais){
+  const out = [];
+  const reqsUsadas = new Set();
+  (DB||[]).concat(PENDENTES||[]).forEach(r=>{ const n = String(r.requisicao||'').trim(); if(n) reqsUsadas.add(n); });
+  (PENDENTES||[]).forEach(r=>{
+    if(!r.equipamento || idsOficiais.has(String(r.id))) return;
+    const km = Number(r.kmHor); if(isNaN(km) || kmImplausivel(km)) return;
+    out.push({ ...r, _ancora:'pendente' });
+  });
+  (REQUISICOES_EMITIDAS||[]).forEach(q=>{
+    if(q.status !== 'usada' || q.terceiro) return;
+    const n = String(q.numero||'').trim(); if(n && reqsUsadas.has(n)) return;      // já virou lançamento/pendente
+    const eq = q.equipamento; if(!eq) return;
+    const km = numBR(q.kmEsperado); if(isNaN(km) || km <= 0 || kmImplausivel(km)) return;
+    const d = String(q.usadaEm || q.criadoEm || '').slice(0,10); if(!d) return;
+    out.push({ id:'req-'+q.id, data:d, equipamento:eq, kmHor:km, quantidade:null, produto:q.produto || '', obra:q.obra || '', posto:q.posto || '', requisicao:q.numero, _ancora:'requisicao' });
+  });
+  return out;
+}
 function recalcularTodasMedias(){
   const porEquip = {};
-  DB.concat(HIST_EXTRA || []).forEach(r=>{
+  const idsOficiais = new Set((DB||[]).map(r=>String(r.id)));
+  (DB||[]).concat(HIST_EXTRA || [], _ancorasAbastecimento(idsOficiais)).forEach(r=>{
     if(!r.equipamento) return;
-    if(!porEquip[r.equipamento]) porEquip[r.equipamento] = [];
-    porEquip[r.equipamento].push(r);
+    const k = String(r.equipamento).toUpperCase();
+    if(!porEquip[k]) porEquip[k] = [];
+    porEquip[k].push(r);
   });
   Object.values(porEquip).forEach(lista=>{
     lista.sort((a,b)=> (a.data||'').localeCompare(b.data||'') || ((a.kmHor??0)-(b.kmHor??0)));
+    // requisição usada só vale como âncora se o km dela cabe entre a leitura anterior e a seguinte (km "esperado" errado não pode quebrar a sequência)
+    const reais = lista.filter(r=>r._ancora !== 'requisicao' && r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor) && !kmImplausivel(Number(r.kmHor)));
+    const seq = lista.filter(r=>{
+      if(r._ancora !== 'requisicao') return true;
+      const ant = [...reais].reverse().find(x=>(x.data||'') <= r.data), prox = reais.find(x=>(x.data||'') >= r.data);
+      return (!ant || r.kmHor >= ant.kmHor) && (!prox || r.kmHor <= prox.kmHor);
+    });
     let kmAnterior = null;
-    lista.forEach(r=>{
-      const temLeitura = r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor);
+    seq.forEach(r=>{
+      const temLeitura = r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor) && !kmImplausivel(Number(r.kmHor));
+      if(r._ancora === 'requisicao'){ if(temLeitura) kmAnterior = r.kmHor; return; }    // só marca a leitura: litros desconhecidos, não calcula média nela
       if(kmAnterior !== null && temLeitura && PRODUTOS_COMBUSTIVEL.has((r.produto||'').toUpperCase()) && r.quantidade > 0){
         const dist = r.kmHor - kmAnterior;
         if(dist > 0 && (dist <= 3000 || dist / r.quantidade <= 25)){
@@ -8255,33 +8312,37 @@ let _mvUltimo = null;
 function mvDados(){
   const ini = document.getElementById('mv-ini').value, fim = document.getElementById('mv-fim').value;
   const prod = document.getElementById('mv-prod').value;
-  const alvo = String(document.getElementById('mv-equips').value||'').toUpperCase().split(/[,;\s]+/).map(x=>x.replace(/[^A-Z0-9]/g,'')).filter(Boolean);
+  const alvo = [...(MS_STATE['mv-equip'] || new Set())].map(x=>String(x).toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(Boolean);
   const todos = [];
-  (DB||[]).forEach(r=>todos.push({ r, fora:false }));
-  (HIST_EXTRA||[]).forEach(r=>todos.push({ r, fora:true }));
+  const idsOf = new Set((DB||[]).map(r=>String(r.id)));
+  (DB||[]).forEach(r=>todos.push({ r, fora:false, origem:'lancado' }));
+  (HIST_EXTRA||[]).forEach(r=>todos.push({ r, fora:true, origem:'lancado' }));
+  _ancorasAbastecimento(idsOf).forEach(r=>todos.push({ r, fora:false, origem:r._ancora }));
   const porEq = {};
-  todos.forEach(({r,fora})=>{
+  todos.forEach(({r,fora,origem})=>{
     if(!r.equipamento) return;
     const k = String(r.equipamento).toUpperCase();
-    (porEq[k] = porEq[k] || []).push({ r, fora });
+    (porEq[k] = porEq[k] || []).push({ r, fora, origem });
   });
   const saida = [];
   Object.keys(porEq).sort().forEach(eq=>{
-    if(alvo.length && !alvo.some(a=>eq.replace(/[^A-Z0-9]/g,'').includes(a))) return;
+    if(alvo.length && !alvo.includes(eq.replace(/[^A-Z0-9]/g,''))) return;
     const lista = porEq[eq].sort((a,b)=>(a.r.data||'').localeCompare(b.r.data||'') || ((a.r.kmHor??0)-(b.r.kmHor??0)));
     let kmAnt = null;
     const linhas = [];
-    lista.forEach(({r,fora})=>{
+    lista.forEach(({r,fora,origem})=>{
       const temKm = r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor) && !kmImplausivel(Number(r.kmHor));
-      const comb = PRODUTOS_COMBUSTIVEL.has(String(r.produto||'').toUpperCase()) && r.quantidade > 0;
+      const semLitros = origem === 'requisicao';
+      const comb = semLitros ? true : (PRODUTOS_COMBUSTIVEL.has(String(r.produto||'').toUpperCase()) && r.quantidade > 0);
       const dist = (temKm && kmAnt !== null && r.kmHor - kmAnt > 0) ? r.kmHor - kmAnt : null;
       if(temKm) kmAnt = r.kmHor;
       const dentro = (!ini || (r.data||'') >= ini) && (!fim || (r.data||'') <= fim);
       if(!dentro || !comb) return;
       if(prod && String(r.produto||'').toUpperCase() !== prod) return;
-      linhas.push({ id:r.id, data:r.data, obra:r.obra || '', posto:r.posto || '', produto:r.produto || '', litros:Number(r.quantidade)||0, km:temKm ? r.kmHor : null, dist, media: (typeof r.mediaKmL === 'number' && r.mediaKmL > 0) ? r.mediaKmL : null, valor: fora ? null : (Number(r.precoTotal)||0), fora });
+      linhas.push({ id:r.id, data:r.data, obra:r.obra || '', posto:r.posto || '', produto:r.produto || '', litros:semLitros ? 0 : (Number(r.quantidade)||0), km:temKm ? r.kmHor : null, dist, media: (!semLitros && typeof r.mediaKmL === 'number' && r.mediaKmL > 0) ? r.mediaKmL : null, valor: (fora || semLitros) ? null : (Number(r.precoTotal)||0), fora, origem, req: semLitros ? r.requisicao : null });
     });
     if(!linhas.length) return;
+    { let kmAc = 0, litAc = 0; linhas.forEach(l=>{ if(l.media){ kmAc += l.media*l.litros; litAc += l.litros; } l.acum = litAc > 0 ? kmAc/litAc : null; }); }
     const comMedia = linhas.filter(l=>l.media);
     const kmBase = comMedia.reduce((s,l)=>s+l.media*l.litros,0), litBase = comMedia.reduce((s,l)=>s+l.litros,0);
     const obras = [...new Set(linhas.map(l=>l.obra).filter(Boolean))];
@@ -8289,7 +8350,8 @@ function mvDados(){
       equip: eq, linhas, n: linhas.length,
       litros: linhas.reduce((s,l)=>s+l.litros,0),
       litrosAqui: linhas.filter(l=>!l.fora).reduce((s,l)=>s+l.litros,0),
-      valorAqui: linhas.filter(l=>!l.fora).reduce((s,l)=>s+(l.valor||0),0),
+      valorAqui: linhas.filter(l=>!l.fora && l.origem==='lancado').reduce((s,l)=>s+(l.valor||0),0),
+      nPend: linhas.filter(l=>l.origem==='pendente').length, nReq: linhas.filter(l=>l.origem==='requisicao').length,
       media: litBase > 0 ? kmBase / litBase : null,
       melhor: comMedia.length ? Math.max(...comMedia.map(l=>l.media)) : null,
       pior: comMedia.length ? Math.min(...comMedia.map(l=>l.media)) : null,
@@ -8304,8 +8366,7 @@ function renderMediaVeiculos(){
   if(!ini.value && !fim.value){ const d = new Date(); d.setDate(d.getDate()-30); ini.value = dataLocalIso(d); fim.value = todayStr(); }
   const sel = document.getElementById('mv-prod');
   if(sel.options.length <= 1){ [...PRODUTOS_COMBUSTIVEL].sort().forEach(p=>{ const o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); }); }
-  const dl = document.getElementById('mv-equips-lista');
-  if(dl && !dl.children.length){ [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(Boolean))].sort().forEach(e=>{ const o = document.createElement('option'); o.value = e; dl.appendChild(o); }); }
+  FILTER_OPTIONS['mv-equip'] = [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(Boolean))].sort();
   const dados = mvDados(); _mvUltimo = dados;
   if(!dados.length){ box.innerHTML = '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
   const comMedia = dados.filter(d=>d.media);
@@ -8327,7 +8388,7 @@ function renderMediaVeiculos(){
           <td class="num"><b style="color:${abaixo ? '#b42318' : 'inherit'};">${d.media ? fmtNum(d.media,2) : '—'}</b></td>
           <td>${d.media ? `<div style="background:#eef1f6;border-radius:4px;height:12px;"><div style="width:${pct}%;height:12px;border-radius:4px;background:${abaixo ? '#e5484d' : '#2f6fdd'};"></div></div>` : '<span class="helper">sem média</span>'}</td>
           <td class="num">${d.melhor ? fmtNum(d.melhor,2) : '—'}</td><td class="num">${d.pior ? fmtNum(d.pior,2) : '—'}</td>
-          <td>${d.obras.map(o=>`<span class="tag">${esc(o)}</span>`).join(' ')}${d.temFora ? ' <span class="tag" title="Tem abastecimento em outra obra (só consulta)">🔀</span>' : ''}</td>
+          <td>${d.obras.map(o=>`<span class="tag">${esc(o)}</span>`).join(' ')}${d.temFora ? ' <span class="tag" title="Tem abastecimento em outra obra (só consulta)">🔀</span>' : ''}${d.nPend ? ` <span class="tag" title="Abastecimentos aguardando revisão que entraram na conta">⏳ ${d.nPend}</span>` : ''}${d.nReq ? ` <span class="tag" title="Requisições usadas sem lançamento (só km)">🧾 ${d.nReq}</span>` : ''}</td>
           <td><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">Ver abastecimentos</button></td></tr>
           <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:none;"><td colspan="9"></td></tr>`;
       }).join('')}</tbody></table></div>
@@ -8337,14 +8398,15 @@ function renderMediaVeiculos(){
     const eq = b.dataset.mvDet, det = box.querySelector(`tr[data-mvd="${CSS.escape(eq)}"]`); if(!det) return;
     if(det.style.display !== 'none'){ det.style.display = 'none'; b.textContent = 'Ver abastecimentos'; return; }
     const d = (_mvUltimo||[]).find(x=>x.equip === eq); if(!d) return;
-    det.firstElementChild.innerHTML = `<table class="tbl" style="width:100%;font-size:12.5px;background:#f8fafc;">
-      <thead><tr><th>Data</th><th>Obra</th><th>Posto</th><th>Combustível</th><th class="num">Litros</th><th class="num">Km/Hor</th><th class="num">Rodou</th><th class="num">km/L</th><th class="num">Valor R$</th></tr></thead>
+    det.firstElementChild.innerHTML = `<div style="overflow-x:auto;"><table class="tbl" style="width:100%;min-width:900px;font-size:12.5px;background:#f8fafc;">
+      <thead><tr><th>Data</th><th>Obra</th><th>Posto</th><th>Combustível</th><th class="num">Litros</th><th class="num">Km/Hor</th><th class="num">Rodou</th><th class="num" title="Desse abastecimento: km rodados ÷ litros">km/L</th><th class="num" title="Média técnica: km rodados ÷ litros de todos os abastecimentos até aqui">Média acumulada</th><th class="num">Valor R$</th></tr></thead>
       <tbody>${d.linhas.map(l=>`<tr style="${l.fora ? 'background:#fff8e6;' : ''}">
         <td>${l.data ? fmtDate(l.data) : '—'}</td>
-        <td>${esc(l.obra || '—')}${l.fora ? ' <span class="tag">outra obra · só consulta</span>' : ''}</td>
-        <td>${esc(l.posto || '—')}</td><td>${esc(l.produto)}</td><td class="num">${fmtNum(l.litros,2)}</td>
+        <td>${esc(l.obra || '—')}${l.fora ? ' <span class="tag">outra obra · só consulta</span>' : ''}${l.origem==='pendente' ? ' <span class="tag" style="background:#fff0c2;">aguardando revisão</span>' : ''}${l.origem==='requisicao' ? ' <span class="tag" style="background:#ffe3e3;">requisição ' + esc(String(l.req||'')) + ' · sem litros</span>' : ''}</td>
+        <td>${esc(l.posto || '—')}</td><td>${esc(l.produto || '—')}</td><td class="num">${l.origem==='requisicao' ? '?' : fmtNum(l.litros,2)}</td>
         <td class="num">${l.km != null ? fmtNum(l.km,0) : '—'}</td><td class="num">${l.dist != null ? fmtNum(l.dist,0) : '—'}</td>
-        <td class="num"><b>${l.media ? fmtNum(l.media,2) : '—'}</b></td><td class="num">${l.fora ? '—' : 'R$ ' + fmtNum(l.valor,2)}</td></tr>`).join('')}</tbody></table>`;
+        <td class="num">${l.media ? fmtNum(l.media,2) : '—'}</td><td class="num"><b>${l.acum ? fmtNum(l.acum,2) : '—'}</b></td><td class="num">${(l.fora || l.valor == null) ? '—' : 'R$ ' + fmtNum(l.valor,2)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="helper" style="margin:6px 0 0;">A <b>média acumulada</b> é a técnica (km rodados ÷ litros de todos os abastecimentos até aquela data) — suaviza abastecimento parcial. O km/L de cada linha varia porque o tanque não é enchido sempre igual. Linhas "aguardando revisão" e "requisição" entram na sequência mesmo sem lançamento oficial; requisição sem litros só marca o km e o trecho até ela não gera média.</p>`;
     det.style.display = ''; b.textContent = 'Ocultar';
   }));
   box.querySelectorAll('tr[data-mv]').forEach(tr=>tr.addEventListener('click', ()=>{ const b = tr.querySelector('[data-mv-det]'); if(b) b.click(); }));
@@ -8353,9 +8415,9 @@ function mvExportarCsv(){
   if(!_mvUltimo || !_mvUltimo.length){ toast('Gere o relatório primeiro.'); return; }
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g,'""') + '"';
   const num = v => v == null ? '' : String(Math.round(v*100)/100).replace('.',',');
-  const cab = ['Veículo','Data','Obra','Origem','Posto','Combustível','Litros','Km/Hor','Rodou (km)','km/L','Valor R$ (só esta obra)'];
+  const cab = ['Veículo','Data','Obra','Origem','Posto','Combustível','Litros','Km/Hor','Rodou (km)','km/L','Média acumulada','Valor R$ (só esta obra)'];
   const linhas = [cab.map(q).join(';')];
-  _mvUltimo.forEach(d=>d.linhas.forEach(l=>linhas.push([d.equip, l.data ? fmtDate(l.data) : '', l.obra, l.fora ? 'outra obra (só consulta)' : 'esta obra', l.posto, l.produto, num(l.litros), l.km ?? '', l.dist ?? '', num(l.media), l.fora ? '' : num(l.valor)].map(q).join(';'))));
+  _mvUltimo.forEach(d=>d.linhas.forEach(l=>linhas.push([d.equip, l.data ? fmtDate(l.data) : '', l.obra, l.fora ? 'outra obra (só consulta)' : (l.origem==='pendente' ? 'aguardando revisão' : (l.origem==='requisicao' ? 'requisição ' + (l.req||'') + ' (sem litros)' : 'esta obra')), l.posto, l.produto, l.origem==='requisicao' ? '' : num(l.litros), l.km ?? '', l.dist ?? '', num(l.media), num(l.acum), (l.fora || l.valor == null) ? '' : num(l.valor)].map(q).join(';'))));
   linhas.push('');
   linhas.push(['RESUMO','Veículo','Abast.','Litros','Média km/L','Melhor','Pior'].map(q).join(';'));
   _mvUltimo.forEach(d=>linhas.push(['', d.equip, d.n, num(d.litros), num(d.media), num(d.melhor), num(d.pior)].map(q).join(';')));
@@ -8654,6 +8716,7 @@ function initMultiSelects(){
     function onChangeCallback(){
       // dashboard (prefixo f-) re-renderiza o painel; relatório (prefixo r-) atualiza a prévia;
       // base de lançamentos (prefixo bl-) re-renderiza a tabela
+      if(id.startsWith('mv-')){ renderMediaVeiculos(); return; }
       const prefixo = id.startsWith('f-') ? 'f' : (id.startsWith('bl-') ? 'bl' : 'r');
       refreshFilterOptions(prefixo);
       if(prefixo === 'f') renderDashboard();
