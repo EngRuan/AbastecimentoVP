@@ -1858,7 +1858,7 @@ tr.al-sem td{background:#fff8e6;}
   <section class="view" id="view-mediaveiculo">
     <div class="card">
       <h2>⛽ Média de combustível por veículo</h2>
-      <p class="helper">Mostra onde e quando cada veículo abasteceu, quantos litros e a média km/L — inclusive abastecimentos feitos em <b>outras obras</b> (marcados <span class="tag">outra obra · só consulta</span>). Eles servem só pra média fechar certo: <b>não entram em custo, valor nem fechamento</b>.</p>
+      <p class="helper">Tudo aqui atualiza sozinho conforme o filtro. Mostra onde e quando cada veículo abasteceu, quantos litros e a média km/L — inclusive abastecimentos feitos em <b>outras obras</b> (marcados <span class="tag">outra obra · só consulta</span>). Eles servem só pra média fechar certo: <b>não entram em custo, valor nem fechamento</b>.</p>
       <div class="filters">
         <div class="field">
           <label>De</label>
@@ -1886,9 +1886,13 @@ tr.al-sem td{background:#fff8e6;}
           <label>Combustível</label>
           <select id="mv-prod"><option value="">Todos</option></select>
         </div>
+        <div class="field">
+          <label title="Alerta quando a média real passa dessa diferença (pra mais ou pra menos) da média do fabricante">Tolerância ± %</label>
+          <input type="number" id="mv-tol" min="1" max="100" step="1" value="20" style="max-width:90px;">
+        </div>
         <div class="field" style="justify-content:flex-end;">
           <label>&nbsp;</label>
-          <div style="display:flex;gap:6px;"><button type="button" class="btn" id="mv-ok">Gerar</button><button type="button" class="btn secondary" id="mv-csv">⬇️ CSV</button></div>
+          <div style="display:flex;gap:6px;"><button type="button" class="btn secondary" id="mv-csv">⬇️ CSV</button></div>
         </div>
       </div>
     </div>
@@ -2261,6 +2265,10 @@ tr.al-sem td{background:#fff8e6;}
           <div class="field">
             <label>Ou só o nome (motorista sem cadastro de acesso ainda)</label>
             <input type="text" id="v-condutor-nome" placeholder="Nome do motorista">
+          </div>
+          <div class="field">
+            <label>Consumo referência — Diesel (km/L)</label>
+            <input type="text" inputmode="decimal" id="v-consumo-diesel" placeholder="Ex: 3,5 (ficha técnica do fabricante)">
           </div>
           <div class="field">
             <label>Consumo referência — Etanol (km/L)</label>
@@ -2742,7 +2750,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796298929';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796299890';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4532,6 +4540,7 @@ function editarVeiculo(equipamento){
   populateCondutorSelect();
   document.getElementById('v-condutor-principal').value = v.condutorPrincipalEmail || '';
   document.getElementById('v-condutor-nome').value = v.condutorPrincipalNome || '';
+  document.getElementById('v-consumo-diesel').value = v.consumoRefDiesel || '';
   document.getElementById('v-consumo-etanol').value = v.consumoRefEtanol || '';
   document.getElementById('v-consumo-gasolina').value = v.consumoRefGasolina || '';
   populateEmpresaVinculadaSelect();
@@ -5719,6 +5728,7 @@ function initVeiculosTab(){
       combustivelAutorizado: document.getElementById('v-combustivel-autorizado').value,
       condutorPrincipalEmail: document.getElementById('v-condutor-principal').value,
       condutorPrincipalNome: document.getElementById('v-condutor-nome').value.trim(),
+      consumoRefDiesel: document.getElementById('v-consumo-diesel').value.trim(),
       consumoRefEtanol: document.getElementById('v-consumo-etanol').value.trim(),
       consumoRefGasolina: document.getElementById('v-consumo-gasolina').value.trim(),
       empresaVinculada: document.getElementById('v-empresa-vinculada').value,
@@ -8339,7 +8349,7 @@ function mvDados(){
       const dentro = (!ini || (r.data||'') >= ini) && (!fim || (r.data||'') <= fim);
       if(!dentro || !comb) return;
       if(prod && String(r.produto||'').toUpperCase() !== prod) return;
-      linhas.push({ id:r.id, data:r.data, obra:r.obra || '', posto:r.posto || '', produto:r.produto || '', litros:semLitros ? 0 : (Number(r.quantidade)||0), km:temKm ? r.kmHor : null, dist, media: (!semLitros && typeof r.mediaKmL === 'number' && r.mediaKmL > 0) ? r.mediaKmL : null, valor: (fora || semLitros) ? null : (Number(r.precoTotal)||0), fora, origem, req: semLitros ? r.requisicao : null });
+      linhas.push({ id:r.id, data:r.data, obra:r.obra || '', posto:r.posto || '', produto:r.produto || '', litros:semLitros ? 0 : (Number(r.quantidade)||0), km:temKm ? r.kmHor : null, kmRaw:(r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor)) ? r.kmHor : null, dist, media: (!semLitros && typeof r.mediaKmL === 'number' && r.mediaKmL > 0) ? r.mediaKmL : null, valor: (fora || semLitros) ? null : (Number(r.precoTotal)||0), fora, origem, req: semLitros ? r.requisicao : null });
     });
     if(!linhas.length) return;
     { let kmAc = 0, litAc = 0; linhas.forEach(l=>{ if(l.media){ kmAc += l.media*l.litros; litAc += l.litros; } l.acum = litAc > 0 ? kmAc/litAc : null; }); }
@@ -8360,6 +8370,121 @@ function mvDados(){
   });
   return saida;
 }
+let _mvCharts = [];
+let _mvCadAbertos = new Set();
+function mvTol(){
+  const el = document.getElementById('mv-tol'); let t = Number(String((el && el.value) || '20').replace(',','.'));
+  if(!(t > 0)) t = 20; return Math.min(t, 100) / 100;
+}
+function mvProdDom(d){
+  const m = {}; d.linhas.forEach(l=>{ if(l.litros > 0){ const p = String(l.produto||'').toUpperCase(); m[p] = (m[p]||0) + l.litros; } });
+  return Object.keys(m).sort((a,b)=>m[b]-m[a])[0] || '';
+}
+function mvRefInfo(d, tol){
+  const v = veiculoDoEquip(d.equip), prod = mvProdDom(d);
+  let campo = 'consumoRefDiesel'; if(prod.includes('ETANOL')) campo = 'consumoRefEtanol'; else if(prod.includes('GASOLINA')) campo = 'consumoRefGasolina';
+  const r = v ? Number(String(v[campo] || '').replace(',','.')) : NaN;
+  const info = { v, prod, campo, ref: r > 0 ? r : null, desvio: null, status: null };
+  if(info.ref && d.media){ info.desvio = d.media / info.ref - 1; info.status = info.desvio < -tol ? 'abaixo' : (info.desvio > tol ? 'acima' : 'ok'); }
+  return info;
+}
+function _mvDadosVeiculo(v, over){
+  return Object.assign({ equipamento:v.equipamento, tipo:v.tipo||'proprio', valorAluguel:v.valorAluguel||'', periodoAluguel:v.periodoAluguel||'mensal', fornecedor:v.fornecedor||'', observacoes:v.observacoes||'', obra:v.obra||'', medidor:v.medidor||'',
+    marca:v.marca||'', modelo:v.modelo||'', placa:v.placa||'', serie:v.serie||'', ano:v.ano||'', setor:v.setor||'', combustivelAutorizado:v.combustivelAutorizado||'',
+    condutorPrincipalEmail:v.condutorPrincipalEmail||'', condutorPrincipalNome:v.condutorPrincipalNome||'',
+    consumoRefDiesel:v.consumoRefDiesel||'', consumoRefEtanol:v.consumoRefEtanol||'', consumoRefGasolina:v.consumoRefGasolina||'', empresaVinculada:v.empresaVinculada||'',
+    desmobilizado: v.desmobilizado==='sim', dataDesmobilizacao:v.dataDesmobilizacao||'', motivoDesmobilizacao:v.motivoDesmobilizacao||'', novo:false }, over || {});
+}
+async function _mvPostVeiculo(v, over){
+  const json = await postarAcao({ action:'salvarVeiculo', dados:_mvDadosVeiculo(v, over) });
+  if(json.status !== 'ok') return { ok:false, msg: json.mensagem || 'Falha ao salvar.' };
+  if(json.veiculo){ const i = VEICULOS.findIndex(x=>x.equipamento === json.veiculo.equipamento); if(i === -1) VEICULOS.push(json.veiculo); else VEICULOS[i] = json.veiculo; }
+  _idxVeic = { ref:null, n:-1 };
+  return { ok:true };
+}
+async function mvSalvarCadastro(eq, painel){
+  const v = veiculoDoEquip(eq); if(!v){ toast('Veículo não encontrado no cadastro desta obra.'); return false; }
+  const g = c => ((painel.querySelector('[data-f="'+c+'"]') || {}).value || '').trim();
+  const over = { marca:g('marca'), modelo:g('modelo'), ano:g('ano'), placa:g('placa').toUpperCase(), serie:g('serie'), consumoRefDiesel:g('consumoRefDiesel'), consumoRefGasolina:g('consumoRefGasolina'), consumoRefEtanol:g('consumoRefEtanol') };
+  const r = await _mvPostVeiculo(v, over);
+  if(!r.ok){ toast(r.msg); return false; }
+  let copiados = 0;
+  const cp = painel.querySelector('[data-f="copiar"]');
+  if(cp && cp.checked && over.modelo){
+    const nm = x => fltNorm(String(x||''));
+    const campos = ['consumoRefDiesel','consumoRefGasolina','consumoRefEtanol'].filter(c=>over[c]);
+    const outros = VEICULOS.filter(x=>x.equipamento !== v.equipamento && x.desmobilizado !== 'sim' && nm(x.modelo) === nm(over.modelo) && nm(x.marca) === nm(over.marca));
+    for(const o of outros){
+      const ov = {}; campos.forEach(c=>{ if(!o[c]) ov[c] = over[c]; });
+      if(!Object.keys(ov).length) continue;
+      const rr = await _mvPostVeiculo(o, ov); if(rr.ok) copiados++;
+    }
+  }
+  try{ renderListaVeiculos(); }catch(_e){}
+  toast('✅ Cadastro atualizado' + (copiados ? ` e média de referência aplicada a mais ${copiados} veículo(s) do mesmo modelo` : '') + '.');
+  return true;
+}
+function mvCadHtml(d){
+  const v = d.ri.v, esc = escapeHtml;
+  if(!v) return `<p class="helper" style="margin:6px 0;">Esse veículo não está cadastrado na Frota desta obra (veio de outra obra) — o cadastro dele só pode ser editado na obra de origem.</p>`;
+  if(!pode('editar_cadastros')) return `<p class="helper" style="margin:6px 0;">Seu nível não permite editar o cadastro de veículos.</p>`;
+  const f = (c, rot, val, ph, dest)=>`<div class="field" style="min-width:${c==='modelo'?'170px':'120px'};"><label style="${dest?'color:#0a7a3d;font-weight:700;':''}">${rot}${dest?' ★':''}</label><input type="text" data-f="${c}" value="${esc(String(val==null?'':val))}" placeholder="${ph||''}"></div>`;
+  const dom = d.ri.campo;
+  return `<div style="background:#f4f9f4;border:1px solid #cfe5cf;border-radius:10px;padding:10px 12px;margin:4px 0;">
+    <div style="font-weight:700;margin-bottom:6px;">✏️ Cadastro de ${esc(d.equip)} <span class="helper" style="font-weight:400;">· a média de referência do fabricante vira a régua dos alertas (★ = combustível mais usado no filtro: ${esc(d.ri.prod || '—')})</span></div>
+    <div class="filters" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+      ${f('marca','Marca',v.marca,'Ex: Mercedes')}${f('modelo','Modelo',v.modelo,'Ex: Actros 2651')}${f('ano','Ano',v.ano,'2020')}${f('placa','Placa',v.placa,'ABC1D23')}${f('serie','Série/chassi',v.serie,'')}
+      ${f('consumoRefDiesel','Ref. Diesel km/L',v.consumoRefDiesel,'3,5',dom==='consumoRefDiesel')}${f('consumoRefGasolina','Ref. Gasolina km/L',v.consumoRefGasolina,'10,5',dom==='consumoRefGasolina')}${f('consumoRefEtanol','Ref. Etanol km/L',v.consumoRefEtanol,'7,0',dom==='consumoRefEtanol')}
+    </div>
+    <label style="display:flex;gap:6px;align-items:center;margin:8px 0;font-size:12.5px;"><input type="checkbox" data-f="copiar" style="width:auto;" checked> Aplicar a média de referência também aos outros veículos do <b>mesmo marca + modelo</b> que ainda estão sem referência</label>
+    <button type="button" class="btn" data-mv-cad-save="${esc(d.equip)}">💾 Salvar cadastro</button>
+  </div>`;
+}
+let _mvAbertos = new Set();
+const MV_ALERTAS_KM = new Set(['km_absurdo','km_fora_ordem','sem_media','kml_alto','kml_baixo']);
+function _mvPodeEditar(l){
+  if(l.fora || l.origem === 'requisicao') return false;
+  if(l.origem === 'pendente') return !!(USUARIO_ATUAL ? pode('aprovacoes_revisar') : true);
+  const r = (DB||[]).find(x=>String(x.id) === String(l.id)); if(!r) return false;
+  return podeEditarRegistro(r) || podeEditarKmFechada(r);
+}
+function _mvCampoKm(l){
+  const v = l.kmRaw != null ? String(l.kmRaw).replace('.',',') : '';
+  if(!_mvPodeEditar(l)) return `<span class="num">${l.km != null ? fmtNum(l.km,0) : '—'}</span>`;
+  return `<span style="white-space:nowrap;"><input type="text" inputmode="decimal" class="mv-km" value="${escapeHtml(v)}" data-id="${escapeHtml(String(l.id))}" data-orig="${escapeHtml(l.origem)}" style="width:86px;text-align:right;padding:3px 6px;"> <button type="button" class="btn ghost" data-mv-save="${escapeHtml(String(l.id))}" title="Salvar Km" style="padding:3px 8px;">💾</button></span>`;
+}
+async function mvSalvarKm(id, orig, valor){
+  if(orig === 'pendente'){
+    const json = await postarAcao({ action:'salvarEdicaoPendente', id, edicoes:{ kmHor: valor } });
+    if(json.status !== 'ok'){ toast(json.mensagem || 'Falha ao salvar o Km.'); return false; }
+    PENDENTES = json.pendentes || PENDENTES; toast('💾 Km do pendente atualizado.');
+  } else {
+    if(!await salvarSoKm(id, valor)) return false;
+  }
+  recalcularTodasMedias();
+  return true;
+}
+function _mvGraficos(dados, frotaMed){
+  _mvCharts.forEach(c=>{ try{ c.destroy(); }catch(_e){} }); _mvCharts = [];
+  if(typeof Chart === 'undefined') return;
+  const azul = '#2f6fdd', verm = '#e5484d', cinza = '#9aa5b8';
+  const comMed = dados.filter(d=>d.media).sort((a,b)=>b.media - a.media);
+  const mk = (id, cfg)=>{ const el = document.getElementById(id); if(el) _mvCharts.push(new Chart(el, cfg)); };
+  const base = { responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:false } } };
+  mk('mv-ch-rank', { type:'bar', data:{ labels: comMed.map(d=>d.equip), datasets:[{ label:'Média km/L', data: comMed.map(d=>Math.round(d.media*100)/100), backgroundColor: comMed.map(d=>{ const s = d.ri && d.ri.status; return s === 'acima' ? '#f0a020' : (s === 'abaixo' ? verm : (!s && frotaMed && d.media < frotaMed*0.8 ? verm : azul)); }) }].concat(comMed.some(d=>d.ri && d.ri.ref) ? [{ label:'Média do fabricante', data: comMed.map(d=>d.ri && d.ri.ref ? d.ri.ref : null), backgroundColor:'#9ad5a8' }] : []) },
+    options:{ ...base, indexAxis:'y', plugins:{ legend:{display:comMed.some(d=>d.ri && d.ri.ref)}, tooltip:{ callbacks:{ afterLabel: c=> frotaMed ? `Média geral: ${fmtNum(frotaMed,2)}` : '' } } }, scales:{ x:{ beginAtZero:true, title:{display:true,text:'km/L'} } } } });
+  mk('mv-ch-lit', { type:'bar', data:{ labels: dados.map(d=>d.equip), datasets:[{ label:'Litros', data: dados.map(d=>Math.round(d.litros*10)/10), backgroundColor: azul }] },
+    options:{ ...base, scales:{ y:{ beginAtZero:true, title:{display:true,text:'litros'} } } } });
+  mk('mv-ch-faixa', { type:'bar', data:{ labels: comMed.map(d=>d.equip), datasets:[{ label:'Pior ↔ melhor km/L', data: comMed.map(d=>[Math.round(d.pior*100)/100, Math.round(d.melhor*100)/100]), backgroundColor: cinza }, { type:'line', label:'Média do período', data: comMed.map(d=>Math.round(d.media*100)/100), borderColor: azul, backgroundColor: azul, showLine:false, pointRadius:5 }] },
+    options:{ ...base, plugins:{ legend:{ display:true } }, scales:{ y:{ beginAtZero:true, title:{display:true,text:'km/L'} } } } });
+  // evolução da média acumulada (até 8 veículos com mais litros)
+  const top = dados.filter(d=>d.linhas.some(l=>l.acum)).sort((a,b)=>b.litros - a.litros).slice(0,8);
+  const datas = [...new Set(top.flatMap(d=>d.linhas.filter(l=>l.acum && l.data).map(l=>l.data)))].sort();
+  const pal = ['#2f6fdd','#e5484d','#2a9d5c','#f0a020','#7a4fd6','#16a3b8','#c2569b','#6b7280'];
+  mk('mv-ch-evol', { type:'line', data:{ labels: datas.map(fmtDate), datasets: top.map((d,i)=>{ const m = {}; d.linhas.forEach(l=>{ if(l.acum && l.data) m[l.data] = Math.round(l.acum*100)/100; });
+      return { label:d.equip, data: datas.map(x=>m[x] ?? null), borderColor:pal[i%8], backgroundColor:pal[i%8], tension:.25, spanGaps:true, pointRadius:3 }; }) },
+    options:{ ...base, plugins:{ legend:{ display:true, position:'bottom' } }, scales:{ y:{ title:{display:true,text:'média acumulada km/L'} } } } });
+}
 function renderMediaVeiculos(){
   const box = document.getElementById('mv-resultado'); if(!box) return;
   const ini = document.getElementById('mv-ini'), fim = document.getElementById('mv-fim');
@@ -8368,48 +8493,104 @@ function renderMediaVeiculos(){
   if(sel.options.length <= 1){ [...PRODUTOS_COMBUSTIVEL].sort().forEach(p=>{ const o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); }); }
   FILTER_OPTIONS['mv-equip'] = [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(Boolean))].sort();
   const dados = mvDados(); _mvUltimo = dados;
-  if(!dados.length){ box.innerHTML = '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
+  if(!dados.length){ _mvCharts.forEach(c=>{ try{ c.destroy(); }catch(_e){} }); _mvCharts = []; box.innerHTML = '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
+  const esc = escapeHtml;
   const comMedia = dados.filter(d=>d.media);
   const frotaKm = comMedia.reduce((s,d)=>s+d.linhas.filter(l=>l.media).reduce((a,l)=>a+l.media*l.litros,0),0);
   const frotaLit = comMedia.reduce((s,d)=>s+d.linhas.filter(l=>l.media).reduce((a,l)=>a+l.litros,0),0);
   const frotaMed = frotaLit > 0 ? frotaKm / frotaLit : null;
   const maxMed = Math.max(0.1, ...comMedia.map(d=>d.media));
   const ord = dados.slice().sort((a,b)=>(b.media||-1)-(a.media||-1));
-  const esc = escapeHtml;
+  const tol = mvTol(), tolPct = Math.round(tol*100);
+  dados.forEach(d=>{ d.ri = mvRefInfo(d, tol); });
+  const foraRef = dados.filter(d=>d.ri.status === 'abaixo' || d.ri.status === 'acima');
+  const semRef = dados.filter(d=>d.ri.v && !d.ri.ref);
+  // alertas de Km dos lançamentos que estão no filtro
+  const alertasMapa = calcularAlertasLancamentos();
+  const alertas = [];
+  dados.forEach(d=>d.linhas.forEach(l=>{
+    if(l.fora || l.origem !== 'lancado') return;
+    (alertasMapa.get(l.id) || []).filter(a=>MV_ALERTAS_KM.has(a.codigo)).forEach(a=>alertas.push({ d, l, a }));
+  }));
+  const kpi = (rot, val, sub)=>`<div style="flex:1;min-width:130px;background:#f4f7fc;border-radius:10px;padding:10px 12px;"><div class="helper" style="margin:0;">${rot}</div><div style="font-size:20px;font-weight:800;color:#002674;">${val}</div>${sub ? `<div class="helper" style="margin:0;">${sub}</div>` : ''}</div>`;
   box.innerHTML = `
-    <h3 style="margin:0 0 6px;">Comparação entre veículos ${frotaMed ? `<span class="helper" style="font-weight:400;">· média geral ${fmtNum(frotaMed,2)} km/L</span>` : ''}</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
+      ${kpi('Veículos', dados.length)}${kpi('Abastecimentos', dados.reduce((s,d)=>s+d.n,0))}${kpi('Litros', fmtNum(dados.reduce((s,d)=>s+d.litros,0),0))}
+      ${kpi('Km rodados (com média)', fmtNum(frotaKm,0))}${kpi('Média geral km/L', frotaMed ? fmtNum(frotaMed,2) : '—')}${kpi('📐 Fora da referência (±'+tolPct+'%)', foraRef.length, semRef.length ? semRef.length + ' sem referência cadastrada' : 'todos com referência')}${kpi('⚠️ Alertas de Km', alertas.length, alertas.length ? 'veja abaixo' : 'tudo certo')}
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px;margin-bottom:16px;">
+      <div><h3 style="margin:0 0 6px;font-size:14px;">Ranking de média (km/L)</h3><div style="position:relative;height:${Math.max(220, comMedia.length*26+60)}px;"><canvas id="mv-ch-rank"></canvas></div></div>
+      <div><h3 style="margin:0 0 6px;font-size:14px;">Evolução da média acumulada</h3><div style="position:relative;height:300px;"><canvas id="mv-ch-evol"></canvas></div></div>
+      <div><h3 style="margin:0 0 6px;font-size:14px;">Litros por veículo</h3><div style="position:relative;height:260px;"><canvas id="mv-ch-lit"></canvas></div></div>
+      <div><h3 style="margin:0 0 6px;font-size:14px;">Variação: pior × melhor abastecimento</h3><div style="position:relative;height:260px;"><canvas id="mv-ch-faixa"></canvas></div></div>
+    </div>
+    <div id="mv-refalertas" style="margin-bottom:16px;">
+      <h3 style="margin:0 0 6px;font-size:14px;">📐 Média real × média do fabricante (±${tolPct}%) ${foraRef.length ? `<span class="tag" style="background:#ffe3e3;">${foraRef.length}</span>` : ''}</h3>
+      ${foraRef.length ? `<div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:12.5px;min-width:760px;"><thead><tr><th>Veículo</th><th>Modelo</th><th class="num">Média real</th><th class="num">Fabricante</th><th class="num">Desvio</th><th>O que pode ser</th><th></th></tr></thead><tbody>${foraRef.map(d=>{ const r = d.ri, pct = Math.round(Math.abs(r.desvio)*100); return `<tr><td><b>${esc(d.equip)}</b></td><td>${esc([r.v && r.v.marca, r.v && r.v.modelo].filter(Boolean).join(' ') || '—')}</td><td class="num">${fmtNum(d.media,2)}</td><td class="num">${fmtNum(r.ref,2)}</td><td class="num"><b style="color:${r.status==='abaixo' ? '#b42318' : '#b26a00'};">${r.desvio > 0 ? '+' : '−'}${pct}%</b></td><td style="white-space:normal;max-width:430px;">${r.status==='abaixo' ? `Consumindo <b>${pct}% a mais</b> que o fabricante: veja vazamento/desvio de combustível, regulagem, carga/terreno ou litros digitados a mais.` : `Média <b>${pct}% acima</b> do fabricante: provável km digitado errado ou abastecimento que faltou lançar no meio.`}</td><td style="white-space:nowrap;"><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">Abastecimentos</button> <button type="button" class="btn ghost" data-mv-cad="${esc(d.equip)}">✏️ Cadastro</button></td></tr>`; }).join('')}</tbody></table></div>` : (comMedia.some(d=>d.ri.ref) ? '<p class="helper">Nenhum veículo fora da tolerância da média do fabricante. ✅</p>' : '<p class="helper">Nenhum veículo desse filtro tem média do fabricante cadastrada — use o botão <b>✏️ Cadastro</b> na tabela abaixo pra informar modelo e média de referência.</p>')}
+      ${semRef.length ? `<p class="helper" style="margin-top:6px;">Sem referência cadastrada: ${semRef.slice(0,25).map(d=>`<a href="#" data-mv-cad="${esc(d.equip)}">${esc(d.equip)}</a>`).join(', ')}${semRef.length>25 ? '…' : ''}</p>` : ''}
+    </div>
+    <div id="mv-alertas" style="margin-bottom:16px;">
+      <h3 style="margin:0 0 6px;font-size:14px;">⚠️ Alertas de Km ${alertas.length ? `<span class="tag" style="background:#ffe3e3;">${alertas.length}</span>` : ''}</h3>
+      ${alertas.length ? `<div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:12.5px;min-width:820px;"><thead><tr><th>Veículo</th><th>Data</th><th>Posto</th><th class="num">Litros</th><th>Km/Hor (editar)</th><th>Alerta</th></tr></thead><tbody>${alertas.map(({d,l,a})=>`<tr><td><b>${esc(d.equip)}</b></td><td>${l.data ? fmtDate(l.data) : '—'}</td><td>${esc(l.posto||'—')}</td><td class="num">${fmtNum(l.litros,2)}</td><td>${_mvCampoKm(l)}</td><td style="white-space:normal;max-width:480px;">${esc(a.texto)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="helper">Nenhum alerta de Km nos abastecimentos desse filtro. ✅</p>'}
+    </div>
+    <h3 style="margin:0 0 6px;font-size:14px;">Comparação entre veículos ${frotaMed ? `<span class="helper" style="font-weight:400;">· média geral ${fmtNum(frotaMed,2)} km/L</span>` : ''}</h3>
     <div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:13px;">
-      <thead><tr><th>Veículo</th><th class="num">Abast.</th><th class="num">Litros</th><th class="num">Média km/L</th><th style="min-width:160px;">Comparação</th><th class="num">Melhor</th><th class="num">Pior</th><th>Obras</th><th></th></tr></thead>
+      <thead><tr><th>Veículo</th><th class="num">Abast.</th><th class="num">Litros</th><th class="num">Média km/L</th><th class="num" title="Média do fabricante (cadastro do veículo)">Fabricante</th><th class="num">Desvio</th><th style="min-width:150px;">Comparação</th><th class="num">Melhor</th><th class="num">Pior</th><th>Obras</th><th></th></tr></thead>
       <tbody>${ord.map(d=>{
-        const abaixo = frotaMed && d.media && d.media < frotaMed * 0.8;
+        const st = d.ri.status, abaixo = st ? st === 'abaixo' : (frotaMed && d.media && d.media < frotaMed * 0.8);
+        const cor = st === 'acima' ? '#f0a020' : (abaixo ? '#e5484d' : '#2f6fdd');
         const pct = d.media ? Math.max(3, Math.round(d.media / maxMed * 100)) : 0;
         return `<tr data-mv="${esc(d.equip)}" style="cursor:pointer;">
-          <td><b>${esc(d.equip)}</b></td><td class="num">${d.n}</td><td class="num">${fmtNum(d.litros,1)}</td>
-          <td class="num"><b style="color:${abaixo ? '#b42318' : 'inherit'};">${d.media ? fmtNum(d.media,2) : '—'}</b></td>
-          <td>${d.media ? `<div style="background:#eef1f6;border-radius:4px;height:12px;"><div style="width:${pct}%;height:12px;border-radius:4px;background:${abaixo ? '#e5484d' : '#2f6fdd'};"></div></div>` : '<span class="helper">sem média</span>'}</td>
+          <td><b>${esc(d.equip)}</b>${d.ri.v && (d.ri.v.marca || d.ri.v.modelo) ? `<div class="helper" style="margin:0;">${esc([d.ri.v.marca, d.ri.v.modelo].filter(Boolean).join(' '))}</div>` : ''}</td><td class="num">${d.n}</td><td class="num">${fmtNum(d.litros,1)}</td>
+          <td class="num"><b style="color:${st === 'acima' ? '#b26a00' : (abaixo ? '#b42318' : 'inherit')};">${d.media ? fmtNum(d.media,2) : '—'}</b></td>
+          <td class="num">${d.ri.ref ? fmtNum(d.ri.ref,2) : '<span class="helper">—</span>'}</td><td class="num">${d.ri.desvio != null ? `<b style="color:${st==='ok' ? '#0a7a3d' : (st==='acima' ? '#b26a00' : '#b42318')};">${Math.round(Math.abs(d.ri.desvio)*100) === 0 ? '' : (d.ri.desvio > 0 ? '+' : '−')}${Math.round(Math.abs(d.ri.desvio)*100)}%</b>` : '—'}</td>
+          <td>${d.media ? `<div style="background:#eef1f6;border-radius:4px;height:12px;"><div style="width:${pct}%;height:12px;border-radius:4px;background:${cor};"></div></div>` : '<span class="helper">sem média</span>'}</td>
           <td class="num">${d.melhor ? fmtNum(d.melhor,2) : '—'}</td><td class="num">${d.pior ? fmtNum(d.pior,2) : '—'}</td>
           <td>${d.obras.map(o=>`<span class="tag">${esc(o)}</span>`).join(' ')}${d.temFora ? ' <span class="tag" title="Tem abastecimento em outra obra (só consulta)">🔀</span>' : ''}${d.nPend ? ` <span class="tag" title="Abastecimentos aguardando revisão que entraram na conta">⏳ ${d.nPend}</span>` : ''}${d.nReq ? ` <span class="tag" title="Requisições usadas sem lançamento (só km)">🧾 ${d.nReq}</span>` : ''}</td>
-          <td><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">Ver abastecimentos</button></td></tr>
-          <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:none;"><td colspan="9"></td></tr>`;
+          <td style="white-space:nowrap;"><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">${_mvAbertos.has(d.equip) ? 'Ocultar' : 'Ver abastecimentos'}</button> <button type="button" class="btn ghost" data-mv-cad="${esc(d.equip)}" title="Editar modelo e média do fabricante">✏️ Cadastro</button></td></tr>
+          <tr class="mv-cad" data-mvc="${esc(d.equip)}" style="display:${_mvCadAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvCadAbertos.has(d.equip) ? mvCadHtml(d) : ''}</td></tr>
+          <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:${_mvAbertos.has(d.equip) ? '' : 'none'};"><td colspan="11">${_mvAbertos.has(d.equip) ? mvDetalheHtml(d) : ''}</td></tr>`;
       }).join('')}</tbody></table></div>
-    <p class="helper" style="margin-top:8px;">Em vermelho: média 20% abaixo da média geral. Litros e média incluem abastecimentos em outras obras (🔀); o <b>valor em R$ só conta esta obra</b>.</p>`;
-  box.querySelectorAll('[data-mv-det]').forEach(b=>b.addEventListener('click', ev=>{
-    ev.stopPropagation();
-    const eq = b.dataset.mvDet, det = box.querySelector(`tr[data-mvd="${CSS.escape(eq)}"]`); if(!det) return;
-    if(det.style.display !== 'none'){ det.style.display = 'none'; b.textContent = 'Ver abastecimentos'; return; }
-    const d = (_mvUltimo||[]).find(x=>x.equip === eq); if(!d) return;
-    det.firstElementChild.innerHTML = `<div style="overflow-x:auto;"><table class="tbl" style="width:100%;min-width:900px;font-size:12.5px;background:#f8fafc;">
-      <thead><tr><th>Data</th><th>Obra</th><th>Posto</th><th>Combustível</th><th class="num">Litros</th><th class="num">Km/Hor</th><th class="num">Rodou</th><th class="num" title="Desse abastecimento: km rodados ÷ litros">km/L</th><th class="num" title="Média técnica: km rodados ÷ litros de todos os abastecimentos até aqui">Média acumulada</th><th class="num">Valor R$</th></tr></thead>
+    <p class="helper" style="margin-top:8px;">Vermelho: consumindo mais que o fabricante (ou, sem referência, 20% abaixo da média geral) · laranja: média acima do fabricante (suspeita de km errado/abastecimento faltando) · tolerância ajustável no filtro. Litros e média incluem abastecimentos em outras obras (🔀); o <b>valor em R$ só conta esta obra</b>.</p>`;
+  _mvGraficos(dados, frotaMed);
+}
+function mvDetalheHtml(d){
+  const esc = escapeHtml;
+  return `<div style="overflow-x:auto;"><table class="tbl" style="width:100%;min-width:960px;font-size:12.5px;background:#f8fafc;">
+      <thead><tr><th>Data</th><th>Obra</th><th>Posto</th><th>Combustível</th><th class="num">Litros</th><th class="num">Km/Hor (editar)</th><th class="num">Rodou</th><th class="num" title="Desse abastecimento: km rodados ÷ litros">km/L</th><th class="num" title="Média técnica: km rodados ÷ litros de todos os abastecimentos até aqui">Média acumulada</th><th class="num">Valor R$</th></tr></thead>
       <tbody>${d.linhas.map(l=>`<tr style="${l.fora ? 'background:#fff8e6;' : ''}">
         <td>${l.data ? fmtDate(l.data) : '—'}</td>
         <td>${esc(l.obra || '—')}${l.fora ? ' <span class="tag">outra obra · só consulta</span>' : ''}${l.origem==='pendente' ? ' <span class="tag" style="background:#fff0c2;">aguardando revisão</span>' : ''}${l.origem==='requisicao' ? ' <span class="tag" style="background:#ffe3e3;">requisição ' + esc(String(l.req||'')) + ' · sem litros</span>' : ''}</td>
         <td>${esc(l.posto || '—')}</td><td>${esc(l.produto || '—')}</td><td class="num">${l.origem==='requisicao' ? '?' : fmtNum(l.litros,2)}</td>
-        <td class="num">${l.km != null ? fmtNum(l.km,0) : '—'}</td><td class="num">${l.dist != null ? fmtNum(l.dist,0) : '—'}</td>
+        <td class="num">${_mvCampoKm(l)}</td><td class="num">${l.dist != null ? fmtNum(l.dist,0) : '—'}</td>
         <td class="num">${l.media ? fmtNum(l.media,2) : '—'}</td><td class="num"><b>${l.acum ? fmtNum(l.acum,2) : '—'}</b></td><td class="num">${(l.fora || l.valor == null) ? '—' : 'R$ ' + fmtNum(l.valor,2)}</td></tr>`).join('')}</tbody></table></div>
-      <p class="helper" style="margin:6px 0 0;">A <b>média acumulada</b> é a técnica (km rodados ÷ litros de todos os abastecimentos até aquela data) — suaviza abastecimento parcial. O km/L de cada linha varia porque o tanque não é enchido sempre igual. Linhas "aguardando revisão" e "requisição" entram na sequência mesmo sem lançamento oficial; requisição sem litros só marca o km e o trecho até ela não gera média.</p>`;
-    det.style.display = ''; b.textContent = 'Ocultar';
-  }));
-  box.querySelectorAll('tr[data-mv]').forEach(tr=>tr.addEventListener('click', ()=>{ const b = tr.querySelector('[data-mv-det]'); if(b) b.click(); }));
+      <p class="helper" style="margin:6px 0 0;">A <b>média acumulada</b> é a técnica (km rodados ÷ litros de todos os abastecimentos até aquela data) — suaviza abastecimento parcial. Linhas "aguardando revisão" e "requisição" entram na sequência mesmo sem lançamento oficial; requisição sem litros só marca o km. Km de outra obra é só consulta (não editável aqui).</p>`;
+}
+function mvInit(){
+  const box = document.getElementById('mv-resultado'); if(!box || box.dataset.pronto) return; box.dataset.pronto = '1';
+  box.addEventListener('click', async ev=>{
+    const cadBtn = ev.target.closest('[data-mv-cad]');
+    if(cadBtn){ ev.preventDefault(); ev.stopPropagation(); const eq = cadBtn.dataset.mvCad; if(_mvCadAbertos.has(eq)) _mvCadAbertos.delete(eq); else _mvCadAbertos.add(eq); renderMediaVeiculos(); return; }
+    const cadSv = ev.target.closest('[data-mv-cad-save]');
+    if(cadSv){ ev.stopPropagation(); cadSv.disabled = true; const ok = await mvSalvarCadastro(cadSv.dataset.mvCadSave, cadSv.closest('div')); cadSv.disabled = false; if(ok){ _mvCadAbertos.delete(cadSv.dataset.mvCadSave); renderMediaVeiculos(); } return; }
+    const sv = ev.target.closest('[data-mv-save]');
+    if(sv){
+      ev.stopPropagation();
+      const inp = sv.parentElement.querySelector('.mv-km'); if(!inp) return;
+      sv.disabled = true;
+      const ok = await mvSalvarKm(inp.dataset.id, inp.dataset.orig, inp.value);
+      sv.disabled = false; if(ok) renderMediaVeiculos();
+      return;
+    }
+    if(ev.target.closest('.mv-km')){ ev.stopPropagation(); return; }
+    const det = ev.target.closest('[data-mv-det]') || (ev.target.closest('tr[data-mv]') && ev.target.closest('tr[data-mv]').querySelector('[data-mv-det]'));
+    if(!det) return;
+    const eq = det.dataset.mvDet; if(_mvAbertos.has(eq)) _mvAbertos.delete(eq); else _mvAbertos.add(eq);
+    renderMediaVeiculos();
+  });
+  box.addEventListener('keydown', ev=>{ if(ev.key === 'Enter' && ev.target.classList.contains('mv-km')){ const b = ev.target.parentElement.querySelector('[data-mv-save]'); if(b) b.click(); } });
+  ['mv-ini','mv-fim','mv-prod','mv-tol'].forEach(id=>{ const el = document.getElementById(id); if(el) el.addEventListener('change', renderMediaVeiculos); });
+  try{ const t = localStorage.getItem('mv_tol'); if(t){ const e = document.getElementById('mv-tol'); if(e) e.value = t; } const e2 = document.getElementById('mv-tol'); if(e2) e2.addEventListener('change', ()=>{ try{ localStorage.setItem('mv_tol', e2.value); }catch(_e){} }); }catch(_e){}
 }
 function mvExportarCsv(){
   if(!_mvUltimo || !_mvUltimo.length){ toast('Gere o relatório primeiro.'); return; }
@@ -8419,14 +8600,14 @@ function mvExportarCsv(){
   const linhas = [cab.map(q).join(';')];
   _mvUltimo.forEach(d=>d.linhas.forEach(l=>linhas.push([d.equip, l.data ? fmtDate(l.data) : '', l.obra, l.fora ? 'outra obra (só consulta)' : (l.origem==='pendente' ? 'aguardando revisão' : (l.origem==='requisicao' ? 'requisição ' + (l.req||'') + ' (sem litros)' : 'esta obra')), l.posto, l.produto, l.origem==='requisicao' ? '' : num(l.litros), l.km ?? '', l.dist ?? '', num(l.media), num(l.acum), (l.fora || l.valor == null) ? '' : num(l.valor)].map(q).join(';'))));
   linhas.push('');
-  linhas.push(['RESUMO','Veículo','Abast.','Litros','Média km/L','Melhor','Pior'].map(q).join(';'));
-  _mvUltimo.forEach(d=>linhas.push(['', d.equip, d.n, num(d.litros), num(d.media), num(d.melhor), num(d.pior)].map(q).join(';')));
+  linhas.push(['RESUMO','Veículo','Abast.','Litros','Média km/L','Melhor','Pior','Fabricante km/L','Desvio %'].map(q).join(';'));
+  _mvUltimo.forEach(d=>linhas.push(['', d.equip, d.n, num(d.litros), num(d.media), num(d.melhor), num(d.pior), d.ri && d.ri.ref ? num(d.ri.ref) : '', d.ri && d.ri.desvio != null ? num(d.ri.desvio*100) : ''].map(q).join(';')));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], {type:'text/csv;charset=utf-8;'}));
   a.download = 'media_por_veiculo_' + todayStr() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
 }
 document.addEventListener('DOMContentLoaded', ()=>{
-  const ok = document.getElementById('mv-ok'), csv = document.getElementById('mv-csv');
-  if(ok) ok.addEventListener('click', renderMediaVeiculos);
+  const csv = document.getElementById('mv-csv');
+  mvInit();
   if(csv) csv.addEventListener('click', mvExportarCsv);
 });
 
@@ -8465,7 +8646,7 @@ function ativarTab(nomeTab){
   if(nomeReal === 'dashboard') renderDashboard();
   if(nomeReal === 'relatorio') renderReportPreview();
   if(nomeReal === 'terceiros') renderTerceiros();
-  if(nomeReal === 'mediaveiculo') renderMediaVeiculos();
+  if(nomeReal === 'mediaveiculo'){ mvInit(); renderMediaVeiculos(); }
 }
 
 /* Desfaz o que prepararCamposParaMotorista() mudou — volta o Posto pro
@@ -9369,6 +9550,7 @@ function calcPioresMediasPorEquipamento(rows, limit=10){
 function referenciaConsumo(equip, produto){
   const v = veiculoDoEquip(equip);
   if(!v) return null;
+  if(String(produto||'').toUpperCase().includes('DIESEL') && v.consumoRefDiesel) return Number(String(v.consumoRefDiesel).replace(',','.'));
   if(produto === 'ETANOL' && v.consumoRefEtanol) return Number(v.consumoRefEtanol);
   if(produto === 'GASOLINA' && v.consumoRefGasolina) return Number(v.consumoRefGasolina);
   return null;
