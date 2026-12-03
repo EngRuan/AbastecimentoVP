@@ -2750,7 +2750,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796299890';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796301473';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -4089,13 +4089,14 @@ async function salvarSoKm(id, kmTexto){
   const idx = DB.findIndex(x=>String(x.id) === String(id)); if(idx < 0){ toast('Lançamento não encontrado.'); return false; }
   const r0 = DB[idx];
   if(!podeEditarKmFechada(r0) && !podeEditarRegistro(r0)){ toast('Sem permissão pra alterar o Km.'); return false; }
-  const km = numBR(kmTexto);
-  if(isNaN(km) || km < 0){ toast('Km inválido.'); return false; }
+  const vazio = String(kmTexto == null ? '' : kmTexto).trim() === '';
+  const km = vazio ? null : numBR(kmTexto);
+  if(!vazio && (isNaN(km) || km < 0)){ toast('Km inválido.'); return false; }
   const rec = Object.assign({}, r0, { kmHor: km, obsKm: null, alertasAceitos: null });   // só o Km muda
   DB[idx] = rec; recalcularTodasMedias(); saveDB();
   const item = USUARIO_ATUAL ? outboxAdd('direto', rec, rec.equipamento) : null;
   const res = await pushToSheets(false);
-  if(res && res.status === 'ok'){ if(item) outboxRemove(item.oid, true); toast('💾 Km atualizado (NF continua fechada).'); }
+  if(res && res.status === 'ok'){ if(item) outboxRemove(item.oid, true); toast(km === null ? '💾 Km removido (lançamento fica sem Km).' : '💾 Km atualizado (NF continua fechada).'); }
   else toast('⚠️ Km salvo neste aparelho; ainda não sincronizou com o Sheets (vai tentar de novo).');
   try{ renderLancTable(); renderDashboard(); }catch(_e){}
   return true;
@@ -8319,7 +8320,13 @@ function posicionarFormLancamento(modoPreview){
    Custo/valor usa SOMENTE os lançamentos da obra (DB).
 --------------------------------------------------------------------- */
 let _mvUltimo = null;
+let _mvOcultos = [];
+function mvElegivel(eq){
+  const v = veiculoDoEquip(eq);
+  return !!v && (v.tipo === 'proprio' || v.tipo === 'alugado' || !v.tipo);
+}
 function mvDados(){
+  _mvOcultos = [];
   const ini = document.getElementById('mv-ini').value, fim = document.getElementById('mv-fim').value;
   const prod = document.getElementById('mv-prod').value;
   const alvo = [...(MS_STATE['mv-equip'] || new Set())].map(x=>String(x).toUpperCase().replace(/[^A-Z0-9]/g,'')).filter(Boolean);
@@ -8337,6 +8344,7 @@ function mvDados(){
   const saida = [];
   Object.keys(porEq).sort().forEach(eq=>{
     if(alvo.length && !alvo.includes(eq.replace(/[^A-Z0-9]/g,''))) return;
+    if(!mvElegivel(eq)){ _mvOcultos.push(eq); return; }
     const lista = porEq[eq].sort((a,b)=>(a.r.data||'').localeCompare(b.r.data||'') || ((a.r.kmHor??0)-(b.r.kmHor??0)));
     let kmAnt = null;
     const linhas = [];
@@ -8455,7 +8463,8 @@ function _mvCampoKm(l){
 }
 async function mvSalvarKm(id, orig, valor){
   if(orig === 'pendente'){
-    const json = await postarAcao({ action:'salvarEdicaoPendente', id, edicoes:{ kmHor: valor } });
+    const vz = String(valor == null ? '' : valor).trim() === '';
+    const json = await postarAcao({ action:'salvarEdicaoPendente', id, edicoes: vz ? { kmHorLimpar:true } : { kmHor: valor } });
     if(json.status !== 'ok'){ toast(json.mensagem || 'Falha ao salvar o Km.'); return false; }
     PENDENTES = json.pendentes || PENDENTES; toast('💾 Km do pendente atualizado.');
   } else {
@@ -8491,9 +8500,10 @@ function renderMediaVeiculos(){
   if(!ini.value && !fim.value){ const d = new Date(); d.setDate(d.getDate()-30); ini.value = dataLocalIso(d); fim.value = todayStr(); }
   const sel = document.getElementById('mv-prod');
   if(sel.options.length <= 1){ [...PRODUTOS_COMBUSTIVEL].sort().forEach(p=>{ const o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); }); }
-  FILTER_OPTIONS['mv-equip'] = [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(Boolean))].sort();
+  FILTER_OPTIONS['mv-equip'] = [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(e=>e && mvElegivel(e)))].sort();
   const dados = mvDados(); _mvUltimo = dados;
-  if(!dados.length){ _mvCharts.forEach(c=>{ try{ c.destroy(); }catch(_e){} }); _mvCharts = []; box.innerHTML = '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
+  const avisoOcultos = _mvOcultos.length ? `<p class="helper" style="margin:0 0 10px;">ℹ️ ${_mvOcultos.length} equipamento(s) fora do relatório por não estarem cadastrados na Frota como <b>próprio</b> ou <b>alugado</b>: ${escapeHtml(_mvOcultos.slice(0,12).join(', '))}${_mvOcultos.length>12?'…':''}. Cadastre em Cadastro → Frota pra aparecerem.</p>` : '';
+  if(!dados.length){ _mvCharts.forEach(c=>{ try{ c.destroy(); }catch(_e){} }); _mvCharts = []; box.innerHTML = avisoOcultos + '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
   const esc = escapeHtml;
   const comMedia = dados.filter(d=>d.media);
   const frotaKm = comMedia.reduce((s,d)=>s+d.linhas.filter(l=>l.media).reduce((a,l)=>a+l.media*l.litros,0),0);
@@ -8513,7 +8523,7 @@ function renderMediaVeiculos(){
     (alertasMapa.get(l.id) || []).filter(a=>MV_ALERTAS_KM.has(a.codigo)).forEach(a=>alertas.push({ d, l, a }));
   }));
   const kpi = (rot, val, sub)=>`<div style="flex:1;min-width:130px;background:#f4f7fc;border-radius:10px;padding:10px 12px;"><div class="helper" style="margin:0;">${rot}</div><div style="font-size:20px;font-weight:800;color:#002674;">${val}</div>${sub ? `<div class="helper" style="margin:0;">${sub}</div>` : ''}</div>`;
-  box.innerHTML = `
+  box.innerHTML = avisoOcultos + `
     <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
       ${kpi('Veículos', dados.length)}${kpi('Abastecimentos', dados.reduce((s,d)=>s+d.n,0))}${kpi('Litros', fmtNum(dados.reduce((s,d)=>s+d.litros,0),0))}
       ${kpi('Km rodados (com média)', fmtNum(frotaKm,0))}${kpi('Média geral km/L', frotaMed ? fmtNum(frotaMed,2) : '—')}${kpi('📐 Fora da referência (±'+tolPct+'%)', foraRef.length, semRef.length ? semRef.length + ' sem referência cadastrada' : 'todos com referência')}${kpi('⚠️ Alertas de Km', alertas.length, alertas.length ? 'veja abaixo' : 'tudo certo')}
@@ -10279,6 +10289,7 @@ function calcularAlertasLancamentos(){
   const porEquip = {};
   DB.forEach(r=>{ if(r.equipamento){ (porEquip[r.equipamento] = porEquip[r.equipamento] || []).push(r); } });
   Object.values(porEquip).forEach(lista=>{
+    try{ if(lista.length && ehTerceiroReg(lista[0])) return; }catch(_e){}   // terceiro não alugado: sem Km, sem alerta de Km
     lista.sort((a,b)=> (a.data||'').localeCompare(b.data||'') || ((a.kmHor??0)-(b.kmHor??0)));
     const medias = lista.map(r=>r.mediaKmL).filter(m=>typeof m==='number' && m>0).sort((a,b)=>a-b);
     const mediana = medias.length >= 4 ? medias[Math.floor(medias.length/2)] : null;
