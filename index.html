@@ -1275,6 +1275,7 @@ tr.al-sem td{background:#fff8e6;}
       <button data-tab="relatorio">📄 Relatório PDF</button>
       <button data-tab="terceiros">🏗️ Terceiros / medição</button>
       <button data-tab="alugados">🚜 Equipamentos alugados</button>
+      <button data-tab="mediaveiculo">⛽ Média por veículo</button>
     </div>
   </div>
   <button data-tab="aprovacoes">✅ Aprovações</button>
@@ -1853,6 +1854,22 @@ tr.al-sem td{background:#fff8e6;}
 
   <!-- ======================= RELATÓRIO ======================= -->
   <section class="view" id="view-alugados"></section>
+
+  <section class="view" id="view-mediaveiculo">
+    <div class="card">
+      <h2>⛽ Média de combustível por veículo</h2>
+      <p class="helper">Mostra onde e quando cada veículo abasteceu, quantos litros e a média km/L — inclusive abastecimentos feitos em <b>outras obras</b> (marcados <span class="tag">outra obra · só consulta</span>). Eles servem só pra média fechar certo: <b>não entram em custo, valor nem fechamento</b>.</p>
+      <div class="grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;">
+        <div><label>De</label><input type="date" id="mv-ini"></div>
+        <div><label>Até</label><input type="date" id="mv-fim"></div>
+        <div><label>Veículos (vazio = todos)</label><input type="text" id="mv-equips" list="mv-equips-lista" placeholder="Ex.: VP0664, VP0585"></div>
+        <div><label>Combustível</label><select id="mv-prod"><option value="">Todos</option></select></div>
+        <div style="display:flex;gap:6px;"><button type="button" class="btn" id="mv-ok">Gerar</button><button type="button" class="btn secondary" id="mv-csv">⬇️ CSV</button></div>
+      </div>
+      <datalist id="mv-equips-lista"></datalist>
+    </div>
+    <div class="card" id="mv-resultado"></div>
+  </section>
 
   <section class="view" id="view-terceiros">
     <div class="card">
@@ -2701,7 +2718,7 @@ const DEFAULT_SYNC_URL = 'https://script.google.com/macros/s/AKfycbwwiCWYERRKp4C
 // conferir na hora se o site já atualizou de verdade depois de subir um
 // zip novo (aparece no canto superior esquerdo, embaixo do título)
 const APP_VERSION = 'v1.0.10';
-const BUILD_ID = '1796231875';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
+const BUILD_ID = '1796298279';   // carimbado a cada empacotamento: é ele que dispara a auto-atualização (a versão exibida pode continuar igual)
 
 /* Rede de segurança: se algum erro de código acontecer, em vez de deixar a tela
    em branco aparece uma faixa vermelha com o motivo e botões pra recarregar. */
@@ -5071,6 +5088,25 @@ function gerarPdfRequisicao(r){
   doc.text(`Emitida em ${r.criadoEm ? new Date(r.criadoEm).toLocaleString('pt-BR') : '—'}`, margin+largura-170, y+22);
   y += 52;
 
+  // OBSERVAÇÃO em destaque (caixa amarela grande logo abaixo do número) — é a instrução que o posto/motorista NÃO pode deixar passar
+  {
+    const obsDest = limparObs(r.observacao);
+    if(obsDest){
+      doc.setFont('helvetica','bold'); doc.setFontSize(19);
+      const linhasObs = doc.splitTextToSize(obsDest.toUpperCase(), largura - 28);
+      const altObs = 34 + linhasObs.length * 23;
+      doc.setFillColor(255,226,64); doc.setDrawColor(160,90,0); doc.setLineWidth(3);
+      doc.rect(margin, y, largura, altObs, 'FD');
+      doc.setLineWidth(1);
+      doc.setFont('helvetica','bold'); doc.setFontSize(9.5); doc.setTextColor(120,60,0);
+      doc.text('ATENÇÃO — OBSERVAÇÃO (LER ANTES DE ABASTECER)', margin+14, y+17);
+      doc.setFont('helvetica','bold'); doc.setFontSize(19); doc.setTextColor(0,0,0);
+      linhasObs.forEach((ln,i)=>{ doc.text(ln, margin+14, y+40+i*23); });
+      y += altObs + 18;
+      doc.setDrawColor(0,38,116);
+    }
+  }
+
   // monta a lista de campos e desenha 2 por linha — mais compacto que
   // empilhar um embaixo do outro
   const campos = [];
@@ -5082,7 +5118,7 @@ function gerarPdfRequisicao(r){
   campos.push(['POSTO AUTORIZADO', r.posto || '—']);
   if(r.kmEsperado) campos.push(['KM ESPERADO', r.kmEsperado]);
   if(r.horimetroEsperado) campos.push(['HORÍMETRO ESPERADO', r.horimetroEsperado]);
-  if(limparObs(r.observacao)) campos.push(['OBSERVAÇÃO', limparObs(r.observacao)]);
+  // (a observação agora sai na caixa amarela de destaque acima)
   // controle: quem emitiu/autorizou e quem imprimiu — pra saber quem cobrar se houver erro
   const _nomeDe = em => { const e = String(em||'').toLowerCase(); const u = (USUARIOS||[]).find(x=>x.email === e); return u ? String(u.nome||'').toUpperCase() : (em || ''); };
   campos.push(['EMITIDA / AUTORIZADA POR', _nomeDe(r.criadoPorEmail) || '—']);
@@ -8210,6 +8246,128 @@ function posicionarFormLancamento(modoPreview){
   }
 }
 
+/* ---------------------------------------------------------------------
+   Relatório: média de combustível por veículo (+ comparação e linha do tempo entre obras)
+   Leituras de OUTRAS obras (HIST_EXTRA) entram só como consulta: pra fechar a média e mostrar onde abasteceu.
+   Custo/valor usa SOMENTE os lançamentos da obra (DB).
+--------------------------------------------------------------------- */
+let _mvUltimo = null;
+function mvDados(){
+  const ini = document.getElementById('mv-ini').value, fim = document.getElementById('mv-fim').value;
+  const prod = document.getElementById('mv-prod').value;
+  const alvo = String(document.getElementById('mv-equips').value||'').toUpperCase().split(/[,;\s]+/).map(x=>x.replace(/[^A-Z0-9]/g,'')).filter(Boolean);
+  const todos = [];
+  (DB||[]).forEach(r=>todos.push({ r, fora:false }));
+  (HIST_EXTRA||[]).forEach(r=>todos.push({ r, fora:true }));
+  const porEq = {};
+  todos.forEach(({r,fora})=>{
+    if(!r.equipamento) return;
+    const k = String(r.equipamento).toUpperCase();
+    (porEq[k] = porEq[k] || []).push({ r, fora });
+  });
+  const saida = [];
+  Object.keys(porEq).sort().forEach(eq=>{
+    if(alvo.length && !alvo.some(a=>eq.replace(/[^A-Z0-9]/g,'').includes(a))) return;
+    const lista = porEq[eq].sort((a,b)=>(a.r.data||'').localeCompare(b.r.data||'') || ((a.r.kmHor??0)-(b.r.kmHor??0)));
+    let kmAnt = null;
+    const linhas = [];
+    lista.forEach(({r,fora})=>{
+      const temKm = r.kmHor !== null && r.kmHor !== undefined && !isNaN(r.kmHor) && !kmImplausivel(Number(r.kmHor));
+      const comb = PRODUTOS_COMBUSTIVEL.has(String(r.produto||'').toUpperCase()) && r.quantidade > 0;
+      const dist = (temKm && kmAnt !== null && r.kmHor - kmAnt > 0) ? r.kmHor - kmAnt : null;
+      if(temKm) kmAnt = r.kmHor;
+      const dentro = (!ini || (r.data||'') >= ini) && (!fim || (r.data||'') <= fim);
+      if(!dentro || !comb) return;
+      if(prod && String(r.produto||'').toUpperCase() !== prod) return;
+      linhas.push({ id:r.id, data:r.data, obra:r.obra || '', posto:r.posto || '', produto:r.produto || '', litros:Number(r.quantidade)||0, km:temKm ? r.kmHor : null, dist, media: (typeof r.mediaKmL === 'number' && r.mediaKmL > 0) ? r.mediaKmL : null, valor: fora ? null : (Number(r.precoTotal)||0), fora });
+    });
+    if(!linhas.length) return;
+    const comMedia = linhas.filter(l=>l.media);
+    const kmBase = comMedia.reduce((s,l)=>s+l.media*l.litros,0), litBase = comMedia.reduce((s,l)=>s+l.litros,0);
+    const obras = [...new Set(linhas.map(l=>l.obra).filter(Boolean))];
+    saida.push({
+      equip: eq, linhas, n: linhas.length,
+      litros: linhas.reduce((s,l)=>s+l.litros,0),
+      litrosAqui: linhas.filter(l=>!l.fora).reduce((s,l)=>s+l.litros,0),
+      valorAqui: linhas.filter(l=>!l.fora).reduce((s,l)=>s+(l.valor||0),0),
+      media: litBase > 0 ? kmBase / litBase : null,
+      melhor: comMedia.length ? Math.max(...comMedia.map(l=>l.media)) : null,
+      pior: comMedia.length ? Math.min(...comMedia.map(l=>l.media)) : null,
+      obras, temFora: linhas.some(l=>l.fora)
+    });
+  });
+  return saida;
+}
+function renderMediaVeiculos(){
+  const box = document.getElementById('mv-resultado'); if(!box) return;
+  const ini = document.getElementById('mv-ini'), fim = document.getElementById('mv-fim');
+  if(!ini.value && !fim.value){ const d = new Date(); d.setDate(d.getDate()-30); ini.value = dataLocalIso(d); fim.value = todayStr(); }
+  const sel = document.getElementById('mv-prod');
+  if(sel.options.length <= 1){ [...PRODUTOS_COMBUSTIVEL].sort().forEach(p=>{ const o = document.createElement('option'); o.value = p; o.textContent = p; sel.appendChild(o); }); }
+  const dl = document.getElementById('mv-equips-lista');
+  if(dl && !dl.children.length){ [...new Set((DB||[]).concat(HIST_EXTRA||[]).map(r=>String(r.equipamento||'').toUpperCase()).filter(Boolean))].sort().forEach(e=>{ const o = document.createElement('option'); o.value = e; dl.appendChild(o); }); }
+  const dados = mvDados(); _mvUltimo = dados;
+  if(!dados.length){ box.innerHTML = '<p class="helper">Nenhum abastecimento de combustível nesse período/filtro.</p>'; return; }
+  const comMedia = dados.filter(d=>d.media);
+  const frotaKm = comMedia.reduce((s,d)=>s+d.linhas.filter(l=>l.media).reduce((a,l)=>a+l.media*l.litros,0),0);
+  const frotaLit = comMedia.reduce((s,d)=>s+d.linhas.filter(l=>l.media).reduce((a,l)=>a+l.litros,0),0);
+  const frotaMed = frotaLit > 0 ? frotaKm / frotaLit : null;
+  const maxMed = Math.max(0.1, ...comMedia.map(d=>d.media));
+  const ord = dados.slice().sort((a,b)=>(b.media||-1)-(a.media||-1));
+  const esc = escapeHtml;
+  box.innerHTML = `
+    <h3 style="margin:0 0 6px;">Comparação entre veículos ${frotaMed ? `<span class="helper" style="font-weight:400;">· média geral ${fmtNum(frotaMed,2)} km/L</span>` : ''}</h3>
+    <div style="overflow-x:auto;"><table class="tbl" style="width:100%;font-size:13px;">
+      <thead><tr><th>Veículo</th><th class="num">Abast.</th><th class="num">Litros</th><th class="num">Média km/L</th><th style="min-width:160px;">Comparação</th><th class="num">Melhor</th><th class="num">Pior</th><th>Obras</th><th></th></tr></thead>
+      <tbody>${ord.map(d=>{
+        const abaixo = frotaMed && d.media && d.media < frotaMed * 0.8;
+        const pct = d.media ? Math.max(3, Math.round(d.media / maxMed * 100)) : 0;
+        return `<tr data-mv="${esc(d.equip)}" style="cursor:pointer;">
+          <td><b>${esc(d.equip)}</b></td><td class="num">${d.n}</td><td class="num">${fmtNum(d.litros,1)}</td>
+          <td class="num"><b style="color:${abaixo ? '#b42318' : 'inherit'};">${d.media ? fmtNum(d.media,2) : '—'}</b></td>
+          <td>${d.media ? `<div style="background:#eef1f6;border-radius:4px;height:12px;"><div style="width:${pct}%;height:12px;border-radius:4px;background:${abaixo ? '#e5484d' : '#2f6fdd'};"></div></div>` : '<span class="helper">sem média</span>'}</td>
+          <td class="num">${d.melhor ? fmtNum(d.melhor,2) : '—'}</td><td class="num">${d.pior ? fmtNum(d.pior,2) : '—'}</td>
+          <td>${d.obras.map(o=>`<span class="tag">${esc(o)}</span>`).join(' ')}${d.temFora ? ' <span class="tag" title="Tem abastecimento em outra obra (só consulta)">🔀</span>' : ''}</td>
+          <td><button type="button" class="btn ghost" data-mv-det="${esc(d.equip)}">Ver abastecimentos</button></td></tr>
+          <tr class="mv-det" data-mvd="${esc(d.equip)}" style="display:none;"><td colspan="9"></td></tr>`;
+      }).join('')}</tbody></table></div>
+    <p class="helper" style="margin-top:8px;">Em vermelho: média 20% abaixo da média geral. Litros e média incluem abastecimentos em outras obras (🔀); o <b>valor em R$ só conta esta obra</b>.</p>`;
+  box.querySelectorAll('[data-mv-det]').forEach(b=>b.addEventListener('click', ev=>{
+    ev.stopPropagation();
+    const eq = b.dataset.mvDet, det = box.querySelector(`tr[data-mvd="${CSS.escape(eq)}"]`); if(!det) return;
+    if(det.style.display !== 'none'){ det.style.display = 'none'; b.textContent = 'Ver abastecimentos'; return; }
+    const d = (_mvUltimo||[]).find(x=>x.equip === eq); if(!d) return;
+    det.firstElementChild.innerHTML = `<table class="tbl" style="width:100%;font-size:12.5px;background:#f8fafc;">
+      <thead><tr><th>Data</th><th>Obra</th><th>Posto</th><th>Combustível</th><th class="num">Litros</th><th class="num">Km/Hor</th><th class="num">Rodou</th><th class="num">km/L</th><th class="num">Valor R$</th></tr></thead>
+      <tbody>${d.linhas.map(l=>`<tr style="${l.fora ? 'background:#fff8e6;' : ''}">
+        <td>${l.data ? fmtDate(l.data) : '—'}</td>
+        <td>${esc(l.obra || '—')}${l.fora ? ' <span class="tag">outra obra · só consulta</span>' : ''}</td>
+        <td>${esc(l.posto || '—')}</td><td>${esc(l.produto)}</td><td class="num">${fmtNum(l.litros,2)}</td>
+        <td class="num">${l.km != null ? fmtNum(l.km,0) : '—'}</td><td class="num">${l.dist != null ? fmtNum(l.dist,0) : '—'}</td>
+        <td class="num"><b>${l.media ? fmtNum(l.media,2) : '—'}</b></td><td class="num">${l.fora ? '—' : 'R$ ' + fmtNum(l.valor,2)}</td></tr>`).join('')}</tbody></table>`;
+    det.style.display = ''; b.textContent = 'Ocultar';
+  }));
+  box.querySelectorAll('tr[data-mv]').forEach(tr=>tr.addEventListener('click', ()=>{ const b = tr.querySelector('[data-mv-det]'); if(b) b.click(); }));
+}
+function mvExportarCsv(){
+  if(!_mvUltimo || !_mvUltimo.length){ toast('Gere o relatório primeiro.'); return; }
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g,'""') + '"';
+  const num = v => v == null ? '' : String(Math.round(v*100)/100).replace('.',',');
+  const cab = ['Veículo','Data','Obra','Origem','Posto','Combustível','Litros','Km/Hor','Rodou (km)','km/L','Valor R$ (só esta obra)'];
+  const linhas = [cab.map(q).join(';')];
+  _mvUltimo.forEach(d=>d.linhas.forEach(l=>linhas.push([d.equip, l.data ? fmtDate(l.data) : '', l.obra, l.fora ? 'outra obra (só consulta)' : 'esta obra', l.posto, l.produto, num(l.litros), l.km ?? '', l.dist ?? '', num(l.media), l.fora ? '' : num(l.valor)].map(q).join(';'))));
+  linhas.push('');
+  linhas.push(['RESUMO','Veículo','Abast.','Litros','Média km/L','Melhor','Pior'].map(q).join(';'));
+  _mvUltimo.forEach(d=>linhas.push(['', d.equip, d.n, num(d.litros), num(d.media), num(d.melhor), num(d.pior)].map(q).join(';')));
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + linhas.join('\n')], {type:'text/csv;charset=utf-8;'}));
+  a.download = 'media_por_veiculo_' + todayStr() + '.csv'; document.body.appendChild(a); a.click(); a.remove();
+}
+document.addEventListener('DOMContentLoaded', ()=>{
+  const ok = document.getElementById('mv-ok'), csv = document.getElementById('mv-csv');
+  if(ok) ok.addEventListener('click', renderMediaVeiculos);
+  if(csv) csv.addEventListener('click', mvExportarCsv);
+});
+
 function ativarTab(nomeTab){
   try{ _uiSalvar(nomeTab); }catch(_e){}
   const modoPreview = nomeTab === 'lancamentos-preview';
@@ -8245,6 +8403,7 @@ function ativarTab(nomeTab){
   if(nomeReal === 'dashboard') renderDashboard();
   if(nomeReal === 'relatorio') renderReportPreview();
   if(nomeReal === 'terceiros') renderTerceiros();
+  if(nomeReal === 'mediaveiculo') renderMediaVeiculos();
 }
 
 /* Desfaz o que prepararCamposParaMotorista() mudou — volta o Posto pro
