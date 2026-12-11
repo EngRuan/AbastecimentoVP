@@ -2090,6 +2090,10 @@ tr.al-sem td{background:#fff8e6;}
             <label>Cargo</label>
             <input type="text" id="u-cargo" placeholder="Ex: Engenheiro Civil">
           </div>
+          <div class="field" style="justify-content:flex-end;">
+            <label style="display:flex;gap:6px;align-items:center;font-weight:600;cursor:pointer;" title="Grava o nome já com o cargo, ex.: JOÃO SILVA (MECÂNICO). Serve pra diferenciar pessoas com o mesmo nome — o nome com o cargo é o que aparece nos lançamentos, requisições e relatórios."><input type="checkbox" id="u-nome-cargo" style="width:auto;"> Usar <b>nome + cargo</b> (homônimos)</label>
+            <div class="helper" id="u-nome-cargo-previa" style="margin:2px 0 0;"></div>
+          </div>
           <div class="field">
             <label>Papel (nível de acesso)*</label>
             <select id="u-papel">
@@ -6097,7 +6101,25 @@ async function exportarSisma(){
   toast(`CSV do SISMA gerado com ${itens.length} lançamento(s) — horário diferente em cada lançamento do dia (mínimo 1 s)${geradas ? ' · ' + geradas + ' sem hora real ganharam horário próprio' : ''}.`);
 }
 
+/* Nome + cargo: o cargo entra no próprio nome (JOÃO SILVA (MECÂNICO)) pra diferenciar homônimos.
+   Fica tudo no campo nome — o resto do app (lançamentos, requisições, relatórios) já usa esse nome. */
+function _semSufixoCargo(nome, cargo){
+  let n = String(nome||'').trim(); const c = String(cargo||'').trim().toUpperCase();
+  if(c){ const suf = ' (' + c + ')'; if(n.toUpperCase().endsWith(suf)) n = n.slice(0, n.length - suf.length).trim(); }
+  return n;
+}
+function nomeFinalUsuario(){
+  const cargo = document.getElementById('u-cargo').value.trim().toUpperCase();
+  const base = _semSufixoCargo(document.getElementById('u-nome').value, cargo).toUpperCase();
+  return (document.getElementById('u-nome-cargo').checked && cargo && base) ? `${base} (${cargo})` : base;
+}
+function atualizarPreviaNomeCargo(){
+  const el = document.getElementById('u-nome-cargo-previa'); if(!el) return;
+  const on = document.getElementById('u-nome-cargo').checked;
+  el.textContent = on ? ('Vai ficar: ' + (nomeFinalUsuario() || '—')) : '';
+}
 function initUsuariosTab(){
+  ['u-nome','u-cargo','u-nome-cargo'].forEach(id=>{ const el = document.getElementById(id); if(el){ el.addEventListener('input', atualizarPreviaNomeCargo); el.addEventListener('change', atualizarPreviaNomeCargo); } });
   document.getElementById('btn-definir-senha').addEventListener('click', definirSenhaUI);
   // mostra o card de senha assim que a pessoa digitar QUALQUER email
   // (não precisa ser Google de verdade) — antes só aparecia se já
@@ -6110,7 +6132,7 @@ function initUsuariosTab(){
     const dados = {
       email: document.getElementById('u-email').value.trim().toLowerCase(),
       emailOriginal: editandoUsuarioEmail || null,
-      nome: document.getElementById('u-nome').value.trim().toUpperCase(),
+      nome: nomeFinalUsuario(),
       apelido: document.getElementById('u-apelido').value.trim().toUpperCase(),
       empresa: document.getElementById('u-empresa').value.trim(),
       papel: document.getElementById('u-papel').value,
@@ -6121,10 +6143,11 @@ function initUsuariosTab(){
       setor: document.getElementById('u-setor').value.trim(),
     };
     if(!dados.nome){ toast('Preenche pelo menos o nome.'); return; }
+    if(document.getElementById('u-nome-cargo').checked && !document.getElementById('u-cargo').value.trim()){ toast('Pra usar nome + cargo, preenche o campo Cargo.'); return; }
     dados.novo = !editandoUsuarioEmail;
     if(dados.novo){
       if(dados.email && USUARIOS.some(x=>String(x.email||'').trim().toLowerCase() === dados.email)){ toast('🚫 Esse e-mail já está cadastrado. Procura na lista e use Editar.'); return; }
-      if(USUARIOS.some(x=>String(x.nome||'').trim().toUpperCase() === dados.nome)){ toast('🚫 Já existe uma pessoa cadastrada com esse nome. Procura na lista e use Editar.'); return; }
+      if(USUARIOS.some(x=>String(x.nome||'').trim().toUpperCase() === dados.nome)){ toast('🚫 Já existe uma pessoa cadastrada com esse nome. Se for outra pessoa (homônimo), marque "Usar nome + cargo" e preencha o Cargo; se for a mesma, procure na lista e use Editar.'); return; }
     }
     try{
       const resp = await fetch(SYNC_URL, {
@@ -6166,6 +6189,7 @@ function initUsuariosTab(){
 function resetFormUsuario(){
   editandoUsuarioEmail = null;
   document.getElementById('form-usuario').reset();
+  try{ atualizarPreviaNomeCargo(); }catch(_e){}
   document.getElementById('u-obra').value = obraPadraoDoForm();
   document.getElementById('usuario-form-title').textContent = 'Adicionar usuário';
   document.getElementById('btn-salvar-usuario').textContent = '+ Adicionar usuário';
@@ -6185,11 +6209,14 @@ function editarUsuario(email){
   // garante que o servidor atualiza a linha certa mesmo trocando o email
   document.getElementById('u-email').disabled = false;
   document.getElementById('u-email').value = ehSemLogin(u.email) ? '' : u.email;
-  document.getElementById('u-nome').value = u.nome || '';
+  const _temSuf = !!u.cargo && String(u.nome||'').toUpperCase().endsWith(' (' + String(u.cargo).trim().toUpperCase() + ')');
+  document.getElementById('u-nome').value = _temSuf ? _semSufixoCargo(u.nome, u.cargo) : (u.nome || '');
+  document.getElementById('u-nome-cargo').checked = _temSuf;
   document.getElementById('u-apelido').value = u.apelido || '';
   document.getElementById('u-empresa').value = u.empresa || '';
   document.getElementById('u-papel').value = (u.papel === 'dono') ? 'admin' : (u.papel || 'motorista');
   document.getElementById('u-cargo').value = u.cargo || '';
+  atualizarPreviaNomeCargo();
   document.getElementById('u-equipamento').value = u.equipamento || '';
   document.getElementById('u-limite').value = u.limiteDiario || '';
   document.getElementById('u-obra').value = u.obra || '';
@@ -6282,7 +6309,7 @@ function renderListaUsuarios(){
     <div class="usuario-item" data-email="${escapeHtml(u.email)}">
       <div>
         <div class="nome">${escapeHtml(u.nome||u.email)} <span class="badge-papel ${nivel>=3?'admin':''}">${NOMES_PAPEL[u.papel]||u.papel}</span></div>
-        <div class="detalhe">${ehSemLogin(u.email) ? '🔓 sem login ainda' : escapeHtml(u.email)}${u.apelido?' · apelidos: '+escapeHtml(u.apelido):''}${u.empresa?' · '+escapeHtml(u.empresa):''}${u.cargo?' · '+escapeHtml(u.cargo):''}${u.setor?' · setor '+escapeHtml(u.setor):''}${u.equipamento?' · '+escapeHtml(u.equipamento):''}${u.limiteDiario?' · limite '+escapeHtml(String(u.limiteDiario))+'/dia':''}${u.obra?' · obra '+escapeHtml(String(u.obra)):''}</div>
+        <div class="detalhe">${ehSemLogin(u.email) ? '🔓 sem login ainda' : escapeHtml(u.email)}${u.apelido?' · apelidos: '+escapeHtml(u.apelido):''}${u.empresa?' · '+escapeHtml(u.empresa):''}${(u.cargo && !String(u.nome||'').toUpperCase().endsWith('('+String(u.cargo).trim().toUpperCase()+')'))?' · '+escapeHtml(u.cargo):''}${u.setor?' · setor '+escapeHtml(u.setor):''}${u.equipamento?' · '+escapeHtml(u.equipamento):''}${u.limiteDiario?' · limite '+escapeHtml(String(u.limiteDiario))+'/dia':''}${u.obra?' · obra '+escapeHtml(String(u.obra)):''}</div>
       </div>
       <div class="btn-row">
         ${gerenciavel ? `
@@ -7410,7 +7437,7 @@ async function lerDemonstrativosUI(arquivos){
       if(status) status.textContent = `⏳ Lendo ${f.name}...`;
       const texto = await textoDoPdf(f);
       if(!texto.trim()){ toast(`${f.name}: o PDF não tem texto (parece escaneado).`); continue; }
-      if(!ehDemonstrativoVendas(texto)){ toast(`${f.name}: não parece um "Demonstrativo de vendas" (nota completa do posto). Use a zona "Nota fiscal em PDF" para extratos de um cupom só.`); continue; }
+      if(!ehDemonstrativoVendas(texto)){ toast(/RELA[CÇ][AÃ]O DE NOTAS EM ABERTO/i.test(texto) ? `${f.name}: é a "Relação de notas em aberto" (ainda sem NF). Importe em Cadastro → Importar lançamentos (PDF do posto) — lá ele lê motorista, placa, Km e litros.` : `${f.name}: não parece um "Demonstrativo de vendas" (nota completa do posto). Use a zona "Nota fiscal em PDF" para extratos de um cupom só.`); continue; }
       const dem = parseDemonstrativoVendas(texto);
       if(!dem.cupons.length){ toast(`${f.name}: não achei a lista de cupons.`); continue; }
       DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto));
@@ -12004,7 +12031,7 @@ function impRenderInicio(){
       <button class="btn secondary" id="imp-modelo">⬇️ Baixar modelo de planilha</button>
       ${IMP.tipo === 'lanc' ? '<button class="btn" id="imp-pdf" style="background:#0b6b3a;">📄 Importar PDF(s) do posto…</button>' : ''}
     </div>
-    ${IMP.tipo === 'lanc' ? '<p style="font-size:12px;margin:8px 0 0;color:var(--gray);">PDF do posto: aceita o <b>detalhamento de consumo</b>, o <b>extrato de contas a receber</b> e o <b>fechamento por placa</b>. Se mandar junto o <b>Demonstrativo de vendas</b>, a NF mãe de cada cupom é preenchida sozinha. Pode escolher vários PDFs de uma vez.</p>' : ''}
+    ${IMP.tipo === 'lanc' ? '<p style="font-size:12px;margin:8px 0 0;color:var(--gray);">PDF do posto: aceita o <b>detalhamento de consumo</b>, o <b>extrato de contas a receber</b>, o <b>fechamento por placa</b> e a <b>relação de notas em aberto</b> (demonstrativo do período, com motorista, placa, Km e litros). Se mandar junto o <b>Demonstrativo de vendas</b>, a NF mãe de cada cupom é preenchida sozinha. Pode escolher vários PDFs de uma vez.</p>' : ''}
     <input type="file" id="imp-file" accept=".xlsx,.xls,.csv" style="display:none;">
     <input type="file" id="imp-pdf-file" accept=".pdf,application/pdf" multiple style="display:none;">
     <p style="font-size:12px;color:var(--gray);margin-top:12px;">Depois de escolher o arquivo, abre uma <b>prévia</b> mostrando pra onde cada linha vai — você corrige o que precisar antes de gravar. Nada é gravado antes de você confirmar.</p>`;
@@ -12089,6 +12116,26 @@ function parsePostoPdf(texto, nomeArquivo){
   const nomeNf = (String(nomeArquivo||'').match(/(?:nfe|danfe|nf)[ _\-]*(\d{2,})/i)||[])[1] || '';
   const PLACA = '[A-Z0-9]{3}-?[A-Z0-9]{4}';
   if(ehDemonstrativoVendas(plano)){ out.formato = 'demonstrativo'; out.demonstrativo = parseDemonstrativoVendas(plano); out.nf = out.demonstrativo.nf || ''; out.posto = out.demonstrativo.posto || ''; return out; }
+  // 0) Demonstrativo de vendas — "Relação de notas em aberto" (ainda sem NF; traz motorista, placa, patrimônio, Km, litros e valor)
+  if(/Demonstrativo de Vendas Realizadas/i.test(plano) && /RELA[CÇ][AÃ]O DE NOTAS EM ABERTO/i.test(plano)){
+    out.formato = 'aberto'; out.posto = (linhas[0]||'').trim();
+    const cj = plano.match(/(\d{3}\.\d{3}\.\d{3}\.\d{3})\s+(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/); if(cj) out.cnpj = cj[2];
+    const reL = /^(\d{2}\/\d{2}\/\d{2}) (\d+) (.+?) (\d+) ([A-Z]\d{2}) (\d+) (\d+,\d{3,4}) (.+?) ([\d.]+,\d{2}) ([\d.]+,\d{2}) ([\d.]+,\d{2})$/;
+    const rePl = /\b([A-Z]{3}-?\d[A-Z0-9]\d{2})\b/;
+    linhas.forEach(l=>{
+      if(!/^\d{2}\/\d{2}\/\d{2} \d+ /.test(l)) return;
+      const m = l.match(reL);
+      if(!m){ out.naoLidas.push(l); return; }
+      let quem = m[3], placa = '', pat = '', mot = quem;
+      const pl = quem.match(rePl);
+      if(pl){ placa = pl[1]; mot = quem.slice(0, pl.index).trim(); pat = quem.slice(pl.index + pl[0].length).trim(); }
+      else if(/ - /.test(quem)){ const pp = quem.split(' - '); mot = pp[0].trim(); pat = pp.slice(1).join(' - ').trim(); }
+      const q = _nPdf(m[7]), tot = _nPdf(m[9]);
+      out.registros.push({ data:_dataPdfIso(m[1]), cupom:m[6], placa, patrimonio:pat, km:_kmPdf(m[4]), motorista:mot, produto:_produtoPdf(m[8]), descricao:m[8],
+        quantidade: q == null ? null : Math.round(q*1000)/1000, precoUnit: (q > 0 && tot > 0) ? Math.round(tot/q*1000)/1000 : null, precoTotal:tot, nf:'' });
+    });
+    return out;
+  }
   // 1) Detalhamento de consumo (romaneio do posto)
   if(/Detalhamento de Consumo/i.test(plano)){
     out.formato = 'romaneio'; out.posto = (linhas[0]||'').replace(/\s*P[aá]gina.*$/i,'').trim();
@@ -12140,9 +12187,11 @@ function impLinhasDePdfs(resultados){
     r.registros.forEach(g=>{
       n++;
       const pl = _placaNorm(g.placa);
-      const veic = (VEICULOS||[]).find(x=>_placaNorm(x.placa) === pl);
-      const eq = veic ? String(veic.equipamento).toUpperCase() : String(g.placa||'').toUpperCase();
-      const fixa = veic ? empresaFixaDoEquip(veic.equipamento) : null;
+      const veic = pl ? (VEICULOS||[]).find(x=>_placaNorm(x.placa) === pl) : null;
+      let veic2 = veic;
+      if(!veic2 && g.patrimonio){ const ek = s=>String(s||'').toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/^([A-Z]+)0+(\d)/,'$1$2'); const k = ek(g.patrimonio); veic2 = (VEICULOS||[]).find(x=>ek(x.equipamento) === k); }
+      const eq = veic2 ? String(veic2.equipamento).toUpperCase() : String(g.placa || g.patrimonio || '').toUpperCase();
+      const fixa = (veic || (g.patrimonio && (VEICULOS||[]).find(x=>String(x.equipamento).toUpperCase()===String(g.patrimonio).toUpperCase()))) ? empresaFixaDoEquip((veic || {}).equipamento || g.patrimonio) : null;
       const nf = g.nf || nfPorCupom.get(normReqNum(g.cupom)) || '';
       const v = { data:g.data, requisicao:'', equipamento:eq, motorista:String(g.motorista||'').toUpperCase(), posto:postoNome,
         produto:g.produto, quantidade:numParaInput(g.quantidade), precoUnit:numParaInput(g.precoUnit), precoTotal:numParaInput(g.precoTotal),
@@ -12171,7 +12220,7 @@ async function impLerPdfs(e){
     try{
       const r = parsePostoPdf(await textoDoPdf(f), f.name);
       resultados.push(r);
-      const rot = { romaneio:'detalhamento de consumo', extrato:'extrato de contas', fechamento:'fechamento por placa (sem litros)', demonstrativo:'demonstrativo de vendas (dá a NF mãe)', desconhecido:'formato não reconhecido' }[r.formato];
+      const rot = { romaneio:'detalhamento de consumo', extrato:'extrato de contas', fechamento:'fechamento por placa (sem litros)', demonstrativo:'demonstrativo de vendas (dá a NF mãe)', aberto:'relação de notas em aberto (ainda sem NF)', desconhecido:'formato não reconhecido' }[r.formato];
       resumo.push(`${f.name}: ${rot}${r.registros.length ? ' — ' + r.registros.length + ' abastecimento(s)' : ''}${r.naoLidas.length ? ' — ⚠️ ' + r.naoLidas.length + ' linha(s) não lida(s)' : ''}`);
     }catch(err){ console.error(err); resumo.push(`${f.name}: erro ao ler (${err.message})`); }
   }
