@@ -1908,7 +1908,7 @@ tr.al-sem td{background:#fff8e6;}
         <div class="field"><label>Até</label><input type="date" id="t-data-fim" class="flt-terc"></div>
         <div class="field"><label>Empresa</label><select id="t-empresa" class="flt-terc"><option value="">Todas as empresas</option></select></div>
         <div class="field"><label>Veículo</label><select id="t-equip" class="flt-terc"><option value="">Todos os veículos</option></select></div>
-        <div class="field"><label>Situação</label><select id="t-status" class="flt-terc"><option value="">Todas</option><option value="aberta">⏳ NF aberta</option><option value="fechada">🔒 Pronto p/ descontar</option><option value="descontado">✅ Descontado</option></select></div>
+        <div class="field"><label>Situação</label><select id="t-status" class="flt-terc"><option value="">Todas</option><option value="pendente">📝 Pendente (aguardando aprovação)</option><option value="aberta">⏳ NF aberta</option><option value="fechada">🔒 Pronto p/ descontar</option><option value="descontado">✅ Descontado</option></select></div>
         <div class="field"><label>NF</label><input type="text" id="t-nf" class="flt-terc" placeholder="Nº da NF"></div>
         <button type="button" class="btn ghost" id="t-btn-limpar">Limpar filtros</button>
         <button type="button" class="btn ghost" id="t-btn-excel">📥 Exportar Excel</button>
@@ -12627,10 +12627,11 @@ function empresaTerceiroDe(r){
   return (e && !ehEmpresaPropria(e)) ? e : '(sem empresa)';
 }
 function statusTerceiro(r, mapa){
+  if(r._pend) return 'pendente';
   if(mapa.has(String(r.id))) return 'descontado';
   return nfFechadaCli(r.nf) ? 'fechada' : 'aberta';
 }
-const ROTULO_STATUS_TERC = { aberta:'⏳ NF aberta', fechada:'🔒 Pronto p/ descontar', descontado:'✅ Descontado' };
+const ROTULO_STATUS_TERC = { pendente:'📝 Pendente (aguardando aprovação)', aberta:'⏳ NF aberta', fechada:'🔒 Pronto p/ descontar', descontado:'✅ Descontado' };
 
 /* Linha-resumo no cartão do veículo terceirizado na Frota */
 function resumoMedicaoHtml(equip){
@@ -12658,7 +12659,8 @@ function linhasTerceiros(){
   const eq = document.getElementById('t-equip')?.value || '';
   const st = document.getElementById('t-status')?.value || '';
   const nf = (document.getElementById('t-nf')?.value || '').trim().toUpperCase();
-  const base = DB.filter(ehTerceiroReg);
+  const pendTerc = (PENDENTES || []).map(p=>({ id:'P:'+p.id, _pend:true, data:p.data, equipamento:p.equipamento, empresa:p.empresa, produto:p.produto, posto:p.posto, quantidade:p.quantidade, precoUnit:p.precoUnit, precoTotal:p.precoTotal, kmHor:p.kmHor, nf:(p.nfSugerido || nfMaeAuto(p) || null), obra:p.obra, requisicao:p.requisicao })).filter(ehTerceiroReg);
+  const base = DB.filter(ehTerceiroReg).concat(pendTerc);
   const rows = base.filter(r=>{
     if(ini && (!r.data || r.data < ini)) return false;
     if(fim && (!r.data || r.data > fim)) return false;
@@ -12694,7 +12696,7 @@ function renderTerceiros(){
   preencher('t-equip', ordenar(eqBase), 'Todos os veículos');
 
   const soma = (arr)=>arr.reduce((s,r)=>s+(r.precoTotal||0),0);
-  const porSt = {aberta:[], fechada:[], descontado:[]};
+  const porSt = {pendente:[], aberta:[], fechada:[], descontado:[]};
   rows.forEach(r=>porSt[statusTerceiro(r, mapa)].push(r));
   // conferência com o Dashboard: mostra por que os números podem diferir
   (function(){
@@ -12713,6 +12715,7 @@ function renderTerceiros(){
   })();
   document.getElementById('t-resumo').innerHTML = [
     ['Total abastecido (filtro)', fmtMoney(soma(rows)), `${rows.length} lançamento(s)`],
+    ['📝 Pendente de aprovação', fmtMoney(soma(porSt.pendente)), `${porSt.pendente.length} lançamento(s) ainda em Aprovar`],
     ['⏳ NF ainda aberta', fmtMoney(soma(porSt.aberta)), 'feche a NF para poder descontar'],
     ['🔒 Pronto p/ descontar', fmtMoney(soma(porSt.fechada)), 'NF fechada, falta lançar na medição'],
     ['✅ Já descontado', fmtMoney(soma(porSt.descontado)), 'lançado em alguma medição'],
