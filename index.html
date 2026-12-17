@@ -6824,11 +6824,14 @@ function carregarPdfJs(){
   return PDFJS_CARREGANDO;
 }
 
-async function textoDoPdf(arquivo){
+async function textoDoPdf(arquivo, porPagina){
   const pdfjs = await carregarPdfJs();
   const pdf = await pdfjs.getDocument({ data: await arquivo.arrayBuffer() }).promise;
-  let texto = '';
+  let texto = ''; const paginas = [];
   for(let pg = 1; pg <= pdf.numPages; pg++){
+    const antes = texto.length;
+    if(pg > 1) paginas.push(texto.slice(paginas._ini || 0, antes)); 
+    paginas._ini = antes;
     const page = await pdf.getPage(pg);
     const content = await page.getTextContent();
     const linhas = [];
@@ -6844,7 +6847,8 @@ async function textoDoPdf(arquivo){
       texto += l.itens.map(i=>i.s).join(' ').replace(/\s+/g,' ').trim() + '\n';
     });
   }
-  return texto;
+  paginas.push(texto.slice(paginas._ini || 0));
+  return porPagina ? paginas.slice() : texto;
 }
 
 
@@ -6944,6 +6948,11 @@ function extrairDadosNotaPdf(texto){
   if(!out.requisicao){
     m = plano.match(/Part\.?\s*:?\s*(\d{3,8})(?![\d,.\-\/])/i);   // modelo "Placa:… Km:… Part: 71810" (o nº depois de Part é a requisição)
     if(m) out.requisicao = m[1];
+  }
+  { // O nº depois de "Part:" (com ou sem "REQ.") é a requisição; um número curto colado na placa (ex.: "CAU-1255 422") é o código da obra, não a requisição.
+    const pm = plano.match(/Part\.?\s*:?\s*(?:REQ\.?\s*)?(\d{5,8})(?![\d,.\-\/])/i);
+    if(pm) out.requisicao = pm[1];
+    else if(out.requisicao && String(out.requisicao).length < 5) out.requisicao = null;
   }
   const rcp = extrairNumeroCupom(plano);
   out.cupom = rcp ? rcp.numero : (out.nf || null);
@@ -7050,7 +7059,7 @@ function motivoRecusaNota(d, c){
     /* Divergência (placa/produto/motorista) NÃO recusa mais: vale a requisição; fica só o aviso. Equipamentos menores não têm placa/data certa. */
     if(dv.length){ c.avisos = c.avisos || []; c.avisos.push(`⚠ Confere: a nota diverge da requisição ${c.numReq} (${dv.join('; ')}). Aceito pela requisição.`); }
   }
-  const rep_ = NOTAS_PDF_LIDAS.find(n=>n.cruz && n.cruz.numReq === c.numReq);
+  const rep_ = NOTAS_PDF_LIDAS.find(n=>n.cruz && n.cruz.numReq === c.numReq && (!d.cupom || !n.dados || !n.dados.cupom || String(n.dados.cupom) === String(d.cupom)));
   if(rep_) return `A requisição ${c.numReq} já foi lida agora há pouco (${rep_.arquivo}). Cupom repetido, não aceito.`;
   return '';
 }
@@ -7068,17 +7077,41 @@ async function lerNotasPdfUI(arquivos){
   const lista = [...arquivos].filter(f=>/\.pdf$/i.test(f.name) || f.type === 'application/pdf');
   if(!lista.length){ toast('Escolhe um arquivo PDF.'); return; }
   const status = document.getElementById('nota-pdf-status');
+  /* Um PDF pode ter VÁRIOS cupons/demonstrativos mesclados (ex.: "NotaPrazo-14374-mesclado.pdf" com 160+ páginas).
+     Separa por página: cada cupom ("Part:") vira uma nota; páginas seguidas de demonstrativo viram um só. */
+  const processar = async (nome, texto)=>{
+    if(!texto.trim()) return 'vazio';
+    if(ehDemonstrativoVendas(texto)){ const dem = parseDemonstrativoVendas(texto); if(dem.cupons.length){ DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto)); DEMONSTRATIVOS_LIDOS.unshift({ arquivo: nome, dem }); renderDemonstrativos(); return 'dem'; } }
+    const dados = extrairDadosNotaPdf(texto);
+    const cruzN = cruzarNotaComSistema(dados);
+    const recusa = motivoRecusaNota(dados, cruzN);
+    if(recusa){ NOTAS_PDF_REJEITADAS.unshift({ arquivo: nome, motivo: recusa }); return 'rej'; }
+    NOTAS_PDF_LIDAS.unshift({ arquivo: nome, dados, cruz: cruzN, aplicada: false });
+    return 'ok';
+  };
   for(const f of lista){
     try{
       status.textContent = `⏳ Lendo ${f.name}...`;
-      const texto = await textoDoPdf(f);
-      if(!texto.trim()){ toast(`${f.name}: o PDF não tem texto (parece escaneado) — tira print/foto e usa a leitura de foto.`); continue; }
-      if(ehDemonstrativoVendas(texto)){ const dem = parseDemonstrativoVendas(texto); if(dem.cupons.length){ DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto)); DEMONSTRATIVOS_LIDOS.unshift({ arquivo: f.name, dem }); renderDemonstrativos(); toast(`${f.name}: é a nota completa (demonstrativo) — conferência na zona "Nota fiscal completa" logo abaixo.`); continue; } }
-      const dados = extrairDadosNotaPdf(texto);
-      const cruzN = cruzarNotaComSistema(dados);
-      const recusa = motivoRecusaNota(dados, cruzN);
-      if(recusa){ NOTAS_PDF_REJEITADAS.unshift({ arquivo: f.name, motivo: recusa }); toast('❌ ' + recusa.split('. ')[0]); continue; }
-      NOTAS_PDF_LIDAS.unshift({ arquivo: f.name, dados, cruz: cruzN, aplicada: false });
+      const pags = await textoDoPdf(f, true);
+      if(!pags.some(p=>p.trim())){ toast(`${f.name}: o PDF não tem texto (parece escaneado) — tira print/foto e usa a leitura de foto.`); continue; }
+      const grupos = [];
+      pags.forEach((t, i)=>{
+        if(!t.trim()) return;
+        const ehDem = /DEMONSTRATIVO\s+DE\s+VENDAS/i.test(t), ant = grupos[grupos.length-1];
+        if(pags.length > 1 && ehDem && ant && ant.dem) ant.texto += t;
+        else grupos.push({ pg: i+1, texto: t, dem: ehDem });
+      });
+      const cont = { ok:0, rej:0, dem:0, vazio:0, ign:0 };
+      for(let gi = 0; gi < grupos.length; gi++){
+        const g = grupos[gi];
+        status.textContent = `⏳ Lendo ${f.name} (${gi+1}/${grupos.length})...`;
+        if(pags.length > 1 && !g.dem && !/Part\s*:/i.test(g.texto)){ cont.ign++; continue; } // página que não é cupom nem demonstrativo
+        try{ cont[await processar(pags.length > 1 ? `${f.name} (pág. ${g.pg})` : f.name, g.texto)]++; }
+        catch(err){ console.error(err); toast(`Falha ao ler ${f.name} pág. ${g.pg}: ${err.message}`); }
+      }
+      if(pags.length > 1) toast(`${f.name}: ${cont.ok} cupom(ns) lido(s)${cont.dem?`, ${cont.dem} demonstrativo(s)`:''}${cont.rej?`, ${cont.rej} recusado(s)`:''}${cont.ign?`, ${cont.ign} página(s) ignorada(s)`:''}.`);
+      else if(cont.dem) toast(`${f.name}: é a nota completa (demonstrativo) — conferência na zona "Nota fiscal completa" logo abaixo.`);
+      else if(cont.rej) toast('❌ ' + NOTAS_PDF_REJEITADAS[0].motivo.split('. ')[0]);
     }catch(err){
       console.error(err);
       toast(`Falha ao ler ${f.name}: ${err.message}`);
