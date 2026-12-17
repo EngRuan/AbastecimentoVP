@@ -7047,7 +7047,8 @@ function motivoRecusaNota(d, c){
   if(c.reqEmitida && c.reqEmitida.status === 'cancelada') return `A requisição ${c.numReq} foi CANCELADA. Cupom não aceito.`;
   if(c.reqEmitida){
     const dv = divergenciasReq(c.reqEmitida, { equipamento: (typeof equipamentoDaNota==='function' ? equipamentoDaNota(d) : ''), placa: d.placa, produto: d.produto, motorista: d.motorista });
-    if(dv.length) return `A requisição ${c.numReq} NÃO CONFERE com a nota: ${dv.join('; ')}. Provável número de requisição errado no cupom do posto. Cupom não aceito.`;
+    /* Divergência (placa/produto/motorista) NÃO recusa mais: vale a requisição; fica só o aviso. Equipamentos menores não têm placa/data certa. */
+    if(dv.length){ c.avisos = c.avisos || []; c.avisos.push(`⚠ Confere: a nota diverge da requisição ${c.numReq} (${dv.join('; ')}). Aceito pela requisição.`); }
   }
   const rep_ = NOTAS_PDF_LIDAS.find(n=>n.cruz && n.cruz.numReq === c.numReq);
   if(rep_) return `A requisição ${c.numReq} já foi lida agora há pouco (${rep_.arquivo}). Cupom repetido, não aceito.`;
