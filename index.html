@@ -6525,7 +6525,7 @@ function cartaoVisualPendente(p, np, rasc){
   const dataIso = np.data || String(p.data||'').slice(0,10);
   const produto = String(p.produto||'—');
   const cupom = np.docPosto || p.cupom || '';
-  const nf = (rasc && rasc.nf) || p.nfSugerido || '';
+  const nf = (rasc && rasc.nf) || p.nfSugerido || nfMaeAuto(p) || '';
   const bad = 'color:#c0392b;';
   const navy = 'background:linear-gradient(135deg,#0b2a6f,#002674);color:#fff;';
   const caixa = 'background:#fff;border:1px solid #d6deef;border-radius:12px;padding:10px 12px;';
@@ -6655,7 +6655,7 @@ function renderListaPendentes(){
           </div>
           <div class="field" style="margin:0;">
             <label style="font-size:11px;">NF mãe / fechamento ${postoPendenteCadastrado(p.id, {posto: rasc.posto}) ? '<b style="color:var(--bad);">(obrigatório — posto cadastrado)</b>' : '(opcional)'}</label>
-            <input type="text" class="pendente-nf" data-nf-de="${escapeHtml(p.id)}" placeholder="Nº da NF mãe" value="${escapeHtml(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || ''))}">
+            <input type="text" class="pendente-nf" data-nf-de="${escapeHtml(p.id)}" placeholder="Nº da NF mãe" value="${escapeHtml(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || nfMaeAuto(p)))}">
             <div class="helper nf-total" data-nf-total="${escapeHtml(p.id)}" style="margin:3px 0 0;font-size:11.5px;"></div>
           </div>
           <button class="btn secondary" data-gerar-req="${escapeHtml(p.id)}">🔢 Gerar requisição</button>
@@ -6677,7 +6677,7 @@ function renderListaPendentes(){
         <div class="btn-row" style="align-items:flex-end;">
           <div class="field" style="margin:0;">
             <label style="font-size:11px;">NF mãe / fechamento ${postoPendenteCadastrado(p.id, {posto: rasc.posto}) ? '<b style="color:var(--bad);">(obrigatório — posto cadastrado)</b>' : '(opcional)'}</label>
-            <input type="text" class="pendente-nf" data-nf-de="${escapeHtml(p.id)}" placeholder="Nº da NF mãe" value="${escapeHtml(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || ''))}">
+            <input type="text" class="pendente-nf" data-nf-de="${escapeHtml(p.id)}" placeholder="Nº da NF mãe" value="${escapeHtml(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || nfMaeAuto(p)))}">
             <div class="helper nf-total" data-nf-total="${escapeHtml(p.id)}" style="margin:3px 0 0;font-size:11.5px;"></div>
           </div>
           <button class="btn secondary" data-confirmar="${escapeHtml(p.id)}">✅ Confirmar e enviar</button>
@@ -7045,6 +7045,27 @@ function cruzarNotaComSistema(d){
   return { numReq, origem, reqEmitida, jaLancado, candidatos, avisos };
 }
 
+
+/* NF mãe reconhecida sozinha: o demonstrativo do posto lista cupom -> NF mãe; a nota (cupom) liga requisição -> cupom.
+   Os dois vínculos ficam salvos no navegador, então não precisa digitar a NF mãe na aprovação. */
+function _nfmLer(k){ try{ return JSON.parse(localStorage.getItem(k) || '{}') || {}; }catch(e){ return {}; } }
+function _nfmSalvar(k, o){ try{ localStorage.setItem(k, JSON.stringify(o)); }catch(e){} }
+function _nfmNum(v){ return String(v == null ? '' : v).replace(/\D/g,'').replace(/^0+/,''); }
+function nfmRegistrarDemonstrativo(dem){
+  const m = _nfmLer('nfm_cupom_nf'); const nf = String(dem && dem.nf || '').trim(); if(!nf) return;
+  (dem.cupons || []).forEach(c=>{ const k = _nfmNum(c.numero); if(k) m[k] = nf; });
+  _nfmSalvar('nfm_cupom_nf', m);
+}
+function nfmRegistrarCupom(req, cupom){
+  const r = _nfmNum(req), c = _nfmNum(cupom); if(!r || !c) return;
+  const m = _nfmLer('nfm_req_cupom'); m[r] = c; _nfmSalvar('nfm_req_cupom', m);
+}
+function nfMaeAuto(p){
+  if(!p) return '';
+  const np = (typeof NOTA_PREENCHIDA !== 'undefined' && NOTA_PREENCHIDA[p.id]) || null;
+  const cupom = _nfmNum((np && np.docPosto) || p.cupom) || _nfmLer('nfm_req_cupom')[_nfmNum(p.requisicao)];
+  return (cupom && _nfmLer('nfm_cupom_nf')[cupom]) || '';
+}
 let NOTAS_PDF_REJEITADAS = [];
 /* Cupom de requisição que JÁ foi lançada (ou cancelada, ou já lida aqui) não é aceito. */
 function motivoRecusaNota(d, c){
@@ -7081,12 +7102,13 @@ async function lerNotasPdfUI(arquivos){
      Separa por página: cada cupom ("Part:") vira uma nota; páginas seguidas de demonstrativo viram um só. */
   const processar = async (nome, texto)=>{
     if(!texto.trim()) return 'vazio';
-    if(ehDemonstrativoVendas(texto)){ const dem = parseDemonstrativoVendas(texto); if(dem.cupons.length){ DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto)); DEMONSTRATIVOS_LIDOS.unshift({ arquivo: nome, dem }); renderDemonstrativos(); return 'dem'; } }
+    if(ehDemonstrativoVendas(texto)){ const dem = parseDemonstrativoVendas(texto); if(dem.cupons.length){ DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto)); DEMONSTRATIVOS_LIDOS.unshift({ arquivo: nome, dem }); nfmRegistrarDemonstrativo(dem); renderDemonstrativos(); return 'dem'; } }
     const dados = extrairDadosNotaPdf(texto);
     const cruzN = cruzarNotaComSistema(dados);
     const recusa = motivoRecusaNota(dados, cruzN);
     if(recusa){ NOTAS_PDF_REJEITADAS.unshift({ arquivo: nome, motivo: recusa }); return 'rej'; }
     NOTAS_PDF_LIDAS.unshift({ arquivo: nome, dados, cruz: cruzN, aplicada: false });
+    nfmRegistrarCupom(cruzN.numReq, dados.cupom || dados.nf);
     return 'ok';
   };
   for(const f of lista){
@@ -7476,6 +7498,7 @@ async function lerDemonstrativosUI(arquivos){
       if(!dem.cupons.length){ toast(`${f.name}: não achei a lista de cupons.`); continue; }
       DEMONSTRATIVOS_LIDOS = DEMONSTRATIVOS_LIDOS.filter(d=>!(d.dem.nf === dem.nf && d.dem.posto === dem.posto));
       DEMONSTRATIVOS_LIDOS.unshift({ arquivo: f.name, dem });
+      nfmRegistrarDemonstrativo(dem);
     }catch(err){ console.error(err); toast(`Falha ao ler ${f.name}: ${err.message}`); }
   }
   if(status) status.textContent = '';
@@ -7678,7 +7701,7 @@ async function aprovarPendentesEmLote(){
   for(const p of alvo){
     i++; if(btn) btn.textContent = `⏳ ${i} de ${alvo.length}…`;
     const id = p.id; const rasc = PEND_RASCUNHO[id] || {};
-    const nf = String(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || '')).trim();
+    const nf = String(rasc.nf !== undefined ? rasc.nf : (p.nfSugerido || nfMaeAuto(p))).trim();
     const rot = `${p.equipamento||'—'} ${p.data ? fmtDate(p.data) : ''}`.trim();
     try{
       const edicoes = _edicoesDoCard(id);
